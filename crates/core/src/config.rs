@@ -113,12 +113,29 @@ impl Default for WeatherConfig {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MoStateConfig {
+    pub enabled: bool,
+    pub sound: bool,
+}
+
+impl Default for MoStateConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            sound: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub theme: ThemeMode,
     pub locale: String,
     pub bar: BarConfig,
+    pub mostate: MoStateConfig,
     pub motion: MotionConfig,
     pub security: SecurityConfig,
     pub weather: WeatherConfig,
@@ -130,6 +147,7 @@ impl Default for Config {
             theme: ThemeMode::Dark,
             locale: "en".to_string(),
             bar: BarConfig::default(),
+            mostate: MoStateConfig::default(),
             motion: MotionConfig::default(),
             security: SecurityConfig::default(),
             weather: WeatherConfig::default(),

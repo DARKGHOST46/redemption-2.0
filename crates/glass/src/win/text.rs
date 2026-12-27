@@ -443,50 +443,51 @@ fn fill_diag_x(
     }
 }
 
-fn draw_fire_flame_base(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
-    // Outer stylized flame silhouette (~21px tall x 15.5px wide).
+fn draw_fire_flame_base_scaled(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32, s: f32) {
+    // Outer stylized flame silhouette (~21*s tall x 15.5*s wide).
+    let pt = |dx: f32, dy: f32| vec2(cx + dx * s, cy + dy * s);
     if let Ok(flame_geo) = unsafe { factory.CreatePathGeometry() }
         && let Ok(sink) = (unsafe { flame_geo.Open() })
     {
         unsafe {
-            sink.BeginFigure(vec2(cx + 0.6, cy - 10.5), D2D1_FIGURE_BEGIN_FILLED);
+            sink.BeginFigure(pt(0.6, -10.5), D2D1_FIGURE_BEGIN_FILLED);
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx + 3.8, cy - 5.6),
-                point2: vec2(cx + 7.9, cy - 2.4),
-                point3: vec2(cx + 7.6, cy + 2.0),
+                point1: pt(3.8, -5.6),
+                point2: pt(7.9, -2.4),
+                point3: pt(7.6, 2.0),
             });
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx + 7.3, cy + 7.0),
-                point2: vec2(cx + 4.2, cy + 10.2),
-                point3: vec2(cx, cy + 10.2),
+                point1: pt(7.3, 7.0),
+                point2: pt(4.2, 10.2),
+                point3: pt(0.0, 10.2),
             });
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx - 4.2, cy + 10.2),
-                point2: vec2(cx - 7.9, cy + 6.8),
-                point3: vec2(cx - 7.6, cy + 2.0),
+                point1: pt(-4.2, 10.2),
+                point2: pt(-7.9, 6.8),
+                point3: pt(-7.6, 2.0),
             });
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx - 7.4, cy - 1.6),
-                point2: vec2(cx - 6.0, cy - 3.8),
-                point3: vec2(cx - 4.6, cy - 5.0),
+                point1: pt(-7.4, -1.6),
+                point2: pt(-6.0, -3.8),
+                point3: pt(-4.6, -5.0),
             });
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx - 3.8, cy - 3.4),
-                point2: vec2(cx - 3.1, cy - 2.5),
-                point3: vec2(cx - 2.3, cy - 2.3),
+                point1: pt(-3.8, -3.4),
+                point2: pt(-3.1, -2.5),
+                point3: pt(-2.3, -2.3),
             });
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx - 0.8, cy - 5.5),
-                point2: vec2(cx - 0.3, cy - 8.6),
-                point3: vec2(cx + 0.6, cy - 10.5),
+                point1: pt(-0.8, -5.5),
+                point2: pt(-0.3, -8.6),
+                point3: pt(0.6, -10.5),
             });
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
         }
         if unsafe { sink.Close() }.is_ok()
             && let Ok(brush) = gradient_brush_stops(
                 dc,
-                vec2(cx, cy - 10.5),
-                vec2(cx, cy + 10.2),
+                pt(0.0, -10.5),
+                pt(0.0, 10.2),
                 &[
                     D2D1_GRADIENT_STOP {
                         position: 0.0,
@@ -514,33 +515,33 @@ fn draw_fire_flame_base(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f3
         && let Ok(sink) = (unsafe { core_geo.Open() })
     {
         unsafe {
-            sink.BeginFigure(vec2(cx + 0.2, cy - 3.2), D2D1_FIGURE_BEGIN_FILLED);
+            sink.BeginFigure(pt(0.2, -3.2), D2D1_FIGURE_BEGIN_FILLED);
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx + 2.2, cy - 0.6),
-                point2: vec2(cx + 4.3, cy + 1.2),
-                point3: vec2(cx + 4.2, cy + 3.8),
+                point1: pt(2.2, -0.6),
+                point2: pt(4.3, 1.2),
+                point3: pt(4.2, 3.8),
             });
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx + 4.1, cy + 6.4),
-                point2: vec2(cx + 2.3, cy + 8.0),
-                point3: vec2(cx, cy + 8.0),
+                point1: pt(4.1, 6.4),
+                point2: pt(2.3, 8.0),
+                point3: pt(0.0, 8.0),
             });
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx - 2.3, cy + 8.0),
-                point2: vec2(cx - 4.3, cy + 6.4),
-                point3: vec2(cx - 4.2, cy + 3.8),
+                point1: pt(-2.3, 8.0),
+                point2: pt(-4.3, 6.4),
+                point3: pt(-4.2, 3.8),
             });
             sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: vec2(cx - 4.1, cy + 1.2),
-                point2: vec2(cx - 1.8, cy - 0.6),
-                point3: vec2(cx + 0.2, cy - 3.2),
+                point1: pt(-4.1, 1.2),
+                point2: pt(-1.8, -0.6),
+                point3: pt(0.2, -3.2),
             });
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
         }
         if unsafe { sink.Close() }.is_ok()
             && let Ok(brush) = vertical_gradient_brush(
                 dc,
-                Rect::new(cx - 4.2, cy - 3.2, 8.4, 11.2),
+                Rect::new(cx - 4.2 * s, cy - 3.2 * s, 8.4 * s, 11.2 * s),
                 Rgba::new(1.0, 0.97, 0.74, 0.78),
                 Rgba::new(1.0, 0.62, 0.16, 0.28),
             )
@@ -552,27 +553,118 @@ fn draw_fire_flame_base(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f3
     }
 }
 
-fn draw_fire_x_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
-    draw_fire_flame_base(dc, factory, cx, cy);
-    // Crisp dark ember halo + luminous white X in the middle of the flame.
+fn draw_fire_flame_base(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
+    draw_fire_flame_base_scaled(dc, factory, cx, cy, 1.0);
+}
+
+fn draw_fire_x_logo_scaled(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32, s: f32) {
+    draw_fire_flame_base_scaled(dc, factory, cx, cy, s);
     fill_diag_x(
         dc,
         factory,
         cx,
-        cy + 2.0,
-        4.0,
-        1.65,
+        cy + 2.0 * s,
+        4.0 * s,
+        1.65 * s,
         Rgba::new(0.14, 0.03, 0.03, 0.88),
     );
     fill_diag_x(
         dc,
         factory,
         cx,
-        cy + 2.0,
-        3.8,
-        1.05,
+        cy + 2.0 * s,
+        3.8 * s,
+        1.05 * s,
         Rgba::new(1.0, 0.99, 0.96, 0.99),
     );
+}
+
+fn draw_fire_x_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
+    draw_fire_x_logo_scaled(dc, factory, cx, cy, 1.0);
+}
+
+fn draw_mostate_prefix(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    r: Rect,
+    glyph: GlassGlyph,
+    accent: Rgba,
+) {
+    let cy = r.center().y;
+    // Mini Fire-with-X logo + glowing vertical bar right next to it.
+    draw_fire_x_logo_scaled(dc, factory, r.x + 17.0, cy, 0.72);
+    let bar_color = match glyph {
+        GlassGlyph::MoStateYouTube => Rgba::new(1.0, 0.25, 0.30, 0.95),
+        GlassGlyph::MoStateSpotify => Rgba::new(0.12, 0.84, 0.38, 0.95),
+        GlassGlyph::MoStateMusic => Rgba::new(0.32, 0.86, 0.98, 0.95),
+        _ => accent,
+    };
+    fill_solid_rect(dc, Rect::new(r.x + 27.5, cy - 8.5, 2.5, 17.0), 1.25, bar_color);
+
+    // Optional live media source badge next to the Fire-with-X bar.
+    match glyph {
+        GlassGlyph::MoStateYouTube => {
+            let pill = Rect::new(r.x + 35.0, cy - 7.5, 20.0, 15.0);
+            fill_solid_rect(dc, pill, 4.5, Rgba::new(1.0, 0.12, 0.18, 0.98));
+            fill_triangle(
+                dc,
+                factory,
+                (pill.x + 7.5, cy - 3.8),
+                (pill.x + 14.0, cy),
+                (pill.x + 7.5, cy + 3.8),
+                Rgba::new(1.0, 1.0, 1.0, 0.98),
+            );
+        }
+        GlassGlyph::MoStateSpotify => {
+            let cx = r.x + 45.0;
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - 8.0, cy - 8.0, 16.0, 16.0),
+                8.0,
+                Rgba::new(0.12, 0.84, 0.38, 0.98),
+            );
+            for (dy, w) in [(-2.8_f32, 9.6_f32), (0.3, 8.2), (3.1, 6.4)] {
+                if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { geo.Open() }
+                {
+                    unsafe {
+                        sink.BeginFigure(vec2(cx - w * 0.5, cy + dy + 0.6), D2D1_FIGURE_BEGIN_HOLLOW);
+                        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                            point1: vec2(cx - w * 0.18, cy + dy - 1.2),
+                            point2: vec2(cx + w * 0.18, cy + dy - 1.2),
+                            point3: vec2(cx + w * 0.5, cy + dy + 0.8),
+                        });
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    if unsafe { sink.Close() }.is_ok()
+                        && let Ok(br) = unsafe {
+                            dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.05, 0.12, 0.06, 0.96)), None)
+                        }
+                    {
+                        unsafe {
+                            dc.DrawGeometry(&geo, &br, 1.45, None);
+                        }
+                    }
+                }
+            }
+        }
+        GlassGlyph::MoStateMusic => {
+            let sx = r.x + 37.0;
+            for (i, h) in [7.0_f32, 13.0, 9.5].into_iter().enumerate() {
+                fill_solid_rect(
+                    dc,
+                    Rect::new(sx + i as f32 * 5.0, cy - h * 0.5, 3.0, h),
+                    1.5,
+                    if i == 1 {
+                        Rgba::new(0.32, 0.86, 0.98, 0.98)
+                    } else {
+                        Rgba::new(0.92, 0.97, 1.0, 0.92)
+                    },
+                );
+            }
+        }
+        _ => {}
+    }
 }
 
 fn draw_fire_q_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
@@ -619,6 +711,12 @@ pub fn draw_glyph(
         }
         GlassGlyph::QwenFire => {
             draw_fire_q_logo(dc, factory, cx, cy);
+        }
+        GlassGlyph::MoStateYouTube
+        | GlassGlyph::MoStateSpotify
+        | GlassGlyph::MoStateMusic
+        | GlassGlyph::MoStateActivity => {
+            draw_mostate_prefix(dc, factory, rect, glyph, palette.accent);
         }
         GlassGlyph::Weather => {
             let sun = Rect::new(cx - 5.5, cy - 6.5, 9.0, 9.0);
@@ -758,8 +856,33 @@ pub fn paint_card_content(
     card: &GlassCardView,
     palette: &GlassPalette,
 ) -> Result<(), GlassError> {
-    let mut layer = GlassBoxLayer::new(card.spec, *palette);
-    layer.elevation = if card.hovered || card.active { 14.0 } else { 9.0 };
+    let is_mostate = matches!(
+        card.glyph,
+        GlassGlyph::MoStateYouTube
+            | GlassGlyph::MoStateSpotify
+            | GlassGlyph::MoStateMusic
+            | GlassGlyph::MoStateActivity
+    );
+    let mut card_palette = *palette;
+    if is_mostate && palette.mode != ThemeMode::HighContrast {
+        // Obsidian liquid-glass capsule tint for MoState™ Dynamic Island readability over any app.
+        card_palette.tint_top = Rgba::new(0.05, 0.06, 0.10, 0.78);
+        card_palette.tint_bottom = Rgba::new(0.02, 0.03, 0.06, 0.88);
+        card_palette.rim_top = Rgba::new(1.0, 1.0, 1.0, 0.42);
+        card_palette.fg_primary = Rgba::new(0.98, 0.99, 1.0, 0.98);
+        card_palette.fg_secondary = Rgba::new(0.76, 0.82, 0.93, 0.86);
+    }
+    let mut layer = GlassBoxLayer::new(card.spec, card_palette);
+    layer.elevation = if is_mostate {
+        16.0
+    } else if card.hovered || card.active {
+        14.0
+    } else {
+        9.0
+    };
+    if is_mostate {
+        layer.rim_width = 1.15;
+    }
     paint_squircle_layer(dc, factory, &layer)?;
 
     // Subtle interactive highlight or active border tint.
@@ -833,23 +956,55 @@ pub fn paint_card_content(
     }
 
     let mut content_x = r.x + 12.0;
-    if card.glyph != GlassGlyph::None {
+    if is_mostate {
+        draw_mostate_prefix(dc, factory, r, card.glyph, card_palette.accent);
+        content_x = if card.glyph == GlassGlyph::MoStateActivity {
+            r.x + 38.0
+        } else {
+            r.x + 63.0
+        };
+    } else if card.glyph != GlassGlyph::None {
         draw_glyph(
             dc,
             factory,
             card.glyph,
             Rect::new(r.x + 10.0, r.y, 20.0, r.h),
-            palette,
+            &card_palette,
         );
         content_x = r.x + 34.0;
     }
 
     if card.accent_dot {
-        let dot_r = Rect::new(r.right() - 16.0, r.center().y - 3.5, 7.0, 7.0);
-        fill_solid_rect(dc, dot_r, 3.5, palette.accent);
+        if is_mostate {
+            let eq_color = match card.glyph {
+                GlassGlyph::MoStateYouTube => Rgba::new(1.0, 0.34, 0.38, 0.98),
+                GlassGlyph::MoStateSpotify => Rgba::new(0.18, 0.88, 0.44, 0.98),
+                GlassGlyph::MoStateMusic => Rgba::new(0.32, 0.86, 0.98, 0.98),
+                _ => card_palette.accent,
+            };
+            let eq_x = r.right() - 28.0;
+            let cy = r.center().y;
+            for (i, h) in [7.0_f32, 13.0, 9.0].into_iter().enumerate() {
+                fill_solid_rect(
+                    dc,
+                    Rect::new(eq_x + i as f32 * 5.0, cy - h * 0.5, 2.8, h),
+                    1.4,
+                    eq_color,
+                );
+            }
+        } else {
+            let dot_r = Rect::new(r.right() - 16.0, r.center().y - 3.5, 7.0, 7.0);
+            fill_solid_rect(dc, dot_r, 3.5, card_palette.accent);
+        }
     }
 
-    let right_pad = if card.accent_dot { 22.0 } else { 10.0 };
+    let right_pad = if card.accent_dot && is_mostate {
+        36.0
+    } else if card.accent_dot {
+        22.0
+    } else {
+        12.0
+    };
     let text_w = (r.right() - right_pad - content_x).max(8.0);
     if card.secondary.is_empty() {
         let fmt = if matches!(card.glyph, GlassGlyph::None) && card.primary.contains("CPU") {
@@ -867,7 +1022,7 @@ pub fn paint_card_content(
             fmt,
             &card.primary,
             Rect::new(content_x, r.y, text_w, r.h),
-            palette.fg_primary,
+            card_palette.fg_primary,
             align,
         );
     } else {
@@ -876,20 +1031,28 @@ pub fn paint_card_content(
         } else {
             TextAlign::Left
         };
-        let top_rect = Rect::new(content_x, r.y + 6.0, text_w, r.h * 0.45);
-        let bot_rect = Rect::new(content_x, r.y + r.h * 0.47, text_w, r.h * 0.40);
+        let top_pad = if is_mostate { 3.0 } else { 6.0 };
+        let top_rect = Rect::new(content_x, r.y + top_pad, text_w, r.h * 0.45);
+        let bot_rect = Rect::new(content_x, r.y + r.h * 0.46, text_w, r.h * 0.40);
         let top_fmt = if card.glyph == GlassGlyph::None {
             &text.mono
         } else {
             &text.body_medium
         };
-        text.draw_text(dc, top_fmt, &card.primary, top_rect, palette.fg_primary, align);
+        text.draw_text(
+            dc,
+            top_fmt,
+            &card.primary,
+            top_rect,
+            card_palette.fg_primary,
+            align,
+        );
         text.draw_text(
             dc,
             &text.caption,
             &card.secondary,
             bot_rect,
-            palette.fg_secondary,
+            card_palette.fg_secondary,
             align,
         );
     }

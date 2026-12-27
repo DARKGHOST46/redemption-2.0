@@ -35,6 +35,26 @@ pub enum BarIslandKind {
     SystemStats,
     QuickSettings,
     Clock,
+    MoState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaSourceKind {
+    #[default]
+    None,
+    YouTube,
+    Spotify,
+    Music,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaSessionInfo {
+    pub title: String,
+    pub artist: String,
+    pub source_app: String,
+    pub source_kind: MediaSourceKind,
+    pub is_playing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

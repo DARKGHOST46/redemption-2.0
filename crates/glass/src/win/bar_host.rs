@@ -536,15 +536,35 @@ impl HostState {
 
                 if geometry_changed {
                     let local = self.local_rect(card.spec.rect);
+                    let prev_local = self.local_rect(self.cards[idx].last_spec.rect);
                     let _ = self.cards[idx].container.SetSize(Vector2 {
                         X: local.w,
                         Y: local.h,
                     });
-                    let _ = self.cards[idx].container.SetOffset(Vector3 {
-                        X: local.x,
-                        Y: local.y,
-                        Z: 0.0,
-                    });
+                    if card.id == 98
+                        && let Some(spring) = self.motion.squircle_expand()
+                        && let Ok(ax) = self.compositor.CreateSpringScalarAnimation()
+                        && let (Ok(ix), Ok(fx)) = (single(prev_local.x), single(local.x))
+                    {
+                        let _ = self.cards[idx].container.SetOffset(Vector3 {
+                            X: local.x,
+                            Y: local.y,
+                            Z: 0.0,
+                        });
+                        let _ = ax.SetDampingRatio(spring.zeta);
+                        let _ = ax.SetPeriod(time_span(spring.compositor_period()));
+                        let _ = ax.SetInitialValue(&ix);
+                        let _ = ax.SetFinalValue(&fx);
+                        let _ = self.cards[idx]
+                            .container
+                            .StartAnimation(&HSTRING::from("Offset.X"), &ax);
+                    } else {
+                        let _ = self.cards[idx].container.SetOffset(Vector3 {
+                            X: local.x,
+                            Y: local.y,
+                            Z: 0.0,
+                        });
+                    }
                     let _ = self.cards[idx].container.SetCenterPoint(Vector3 {
                         X: local.w * 0.5,
                         Y: local.h * 0.5,
@@ -650,9 +670,10 @@ impl HostState {
                                 Z: 0.0,
                             });
                         }
+                        let is_top_panel = local.y < self.monitor.bounds.h * 0.35;
                         let _ = p.container.SetCenterPoint(Vector3 {
                             X: local.w * 0.5,
-                            Y: local.h,
+                            Y: if is_top_panel { 0.0 } else { local.h },
                             Z: 0.0,
                         });
                         let _ = p.backdrop.SetSize(Vector2 {
@@ -688,7 +709,12 @@ impl HostState {
                     }
                     if view_switched {
                         let container_clone = p.container.clone();
-                        self.animate_morph_pulse(&container_clone, 0.96, 8.0, 0.72);
+                        let drop_dir = if local.y < self.monitor.bounds.h * 0.35 {
+                            -10.0
+                        } else {
+                            8.0
+                        };
+                        self.animate_morph_pulse(&container_clone, 0.96, drop_dir, 0.72);
                     }
                 } else {
                     if let Some(old) = self.panel.take() {
@@ -783,6 +809,10 @@ impl HostState {
                 let _ = anim.SetInitialValue(&single(local.x + 28.0)?);
                 let _ = anim.SetFinalValue(&single(local.x)?);
                 let _ = container.StartAnimation(&HSTRING::from("Offset.X"), &anim);
+            } else if card.id == 98 {
+                let _ = anim.SetInitialValue(&single(local.y - 24.0)?);
+                let _ = anim.SetFinalValue(&single(local.y)?);
+                let _ = container.StartAnimation(&HSTRING::from("Offset.Y"), &anim);
             } else {
                 let _ = anim.SetInitialValue(&single(local.y + 22.0)?);
                 let _ = anim.SetFinalValue(&single(local.y)?);
@@ -830,9 +860,10 @@ impl HostState {
                 Z: 0.0,
             })
             .map_err(|e| GlassError::BackendUnavailable(format!("SetOffset: {e}")))?;
+        let is_top_panel = local.y < self.monitor.bounds.h * 0.35;
         let _ = container.SetCenterPoint(Vector3 {
             X: local.w * 0.5,
-            Y: local.h,
+            Y: if is_top_panel { 0.0 } else { local.h },
             Z: 0.0,
         });
 
@@ -867,7 +898,8 @@ impl HostState {
             .map_err(|e| GlassError::BackendUnavailable(format!("InsertAtTop(panel chrome): {e}")))?;
 
         if animate_open {
-            self.animate_morph_pulse(&container, 0.92, 22.0, 0.25);
+            let y_drop = if is_top_panel { -18.0 } else { 22.0 };
+            self.animate_morph_pulse(&container, 0.92, y_drop, 0.25);
         }
 
         Ok(InteractivePanelVisual {

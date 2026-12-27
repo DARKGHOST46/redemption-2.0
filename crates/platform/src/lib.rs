@@ -17,12 +17,13 @@ pub mod win;
 
 #[cfg(windows)]
 pub use win::{
-    DiscoveredApp, SingleInstanceGuard, WifiNetwork, WindowsPlatform, acquire_single_instance,
-    autostart_enabled, connect_wifi_ssid, disable_user_startup_app, discover_start_menu_apps,
-    ensure_explorer_taskbar_hidden, explorer_taskbar_hidden, foreground_window_id, hide_explorer_taskbar,
-    http_get_loopback, http_post_loopback, https_get, init_process_dpi, list_bluetooth_devices,
-    list_user_startup_apps, list_wifi_networks, local_clock_strings, open_https_url, open_path,
-    open_settings_uri, optimize_safe_temp, restore_explorer_taskbar, set_autostart,
+    DiscoveredApp, MediaCommand, MediaMonitor, SingleInstanceGuard, WifiNetwork, WindowsPlatform,
+    acquire_single_instance, autostart_enabled, classify_media_source, connect_wifi_ssid,
+    disable_user_startup_app, discover_start_menu_apps, ensure_explorer_taskbar_hidden,
+    explorer_taskbar_hidden, foreground_window_id, hide_explorer_taskbar, http_get_loopback,
+    http_post_loopback, https_get, init_process_dpi, list_bluetooth_devices, list_user_startup_apps,
+    list_wifi_networks, local_clock_strings, open_https_url, open_path, open_settings_uri,
+    optimize_safe_temp, play_whoosh_sound, restore_explorer_taskbar, set_autostart, upgrade_browser_youtube,
 };
 
 #[cfg(not(windows))]
@@ -88,6 +89,38 @@ pub fn connect_wifi_ssid(_ssid: &str) -> Result<(), PlatformError> {
 pub fn list_bluetooth_devices() -> Vec<String> {
     Vec::new()
 }
+
+#[cfg(not(windows))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaCommand {
+    TogglePlayPause,
+    Next,
+    Previous,
+}
+
+#[cfg(not(windows))]
+#[derive(Default)]
+pub struct MediaMonitor;
+
+#[cfg(not(windows))]
+impl MediaMonitor {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn current(&self) -> Option<velvet_core::models::MediaSessionInfo> {
+        None
+    }
+
+    pub fn send(&self, _cmd: MediaCommand) {}
+}
+
+#[cfg(not(windows))]
+pub fn upgrade_browser_youtube(_info: &mut velvet_core::models::MediaSessionInfo, _window_titles: &[String]) {
+}
+
+#[cfg(not(windows))]
+pub fn play_whoosh_sound() {}
 
 #[derive(Debug, Error)]
 pub enum PlatformError {

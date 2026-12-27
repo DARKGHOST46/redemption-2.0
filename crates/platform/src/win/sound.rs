@@ -1,0 +1,122 @@
+//! Pure-Rust synthesized in-memory "whoosh" UI sound effect played via WinMM `PlaySoundW`.
+//!
+//! Uses zero external audio files so the portable binary stays tiny and Defender-safe.
+
+use std::sync::OnceLock;
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows_core::PCWSTR;
+
+const SAMPLE_RATE: u32 = 44_100;
+const DURATION_MS: u32 = 220;
+
+/// Synthesizes a smooth, airy bandpass-swept whoosh WAV buffer (mono, 16-bit PCM).
+pub fn build_whoosh_wav() -> Vec<u8> {
+    let num_samples = (SAMPLE_RATE * DURATION_MS / 1000) as usize;
+    let mut pcm = Vec::with_capacity(num_samples);
+    let mut raw = vec![0.0_f32; num_samples];
+
+    // Deterministic xorshift32 noise passed through a swept 2-stage low/high resonant envelope.
+    let mut seed: u32 = 0x5A17_9C3D;
+    let mut lp1 = 0.0_f32;
+    let mut lp2 = 0.0_f32;
+    let mut hp_prev_in = 0.0_f32;
+    let mut hp_prev_out = 0.0_f32;
+    let mut phase = 0.0_f32;
+
+    for (i, out) in raw.iter_mut().enumerate() {
+        let t = i as f32 / (num_samples.saturating_sub(1).max(1) as f32);
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let white = (seed as f32 / u32::MAX as f32) * 2.0 - 1.0;
+
+        // Smooth bell curve peaking around 38% through the gesture.
+        let arch = (std::f32::consts::PI * t.powf(0.84)).sin().max(0.0);
+        let env = arch.powf(1.55);
+
+        // Sweep low-pass cutoff gently up from 260 Hz to 1,950 Hz then back down.
+        let cutoff = 260.0 + 1_690.0 * arch.powf(1.2);
+        let alpha_lp = (2.0 * std::f32::consts::PI * cutoff / SAMPLE_RATE as f32).clamp(0.01, 0.55);
+        lp1 += alpha_lp * (white - lp1);
+        lp2 += alpha_lp * (lp1 - lp2);
+
+        // Gentle high-pass removes muddy sub-rumble for a crisp liquid-glass breeze.
+        let hp = 0.94 * (hp_prev_out + lp2 - hp_prev_in);
+        hp_prev_in = lp2;
+        hp_prev_out = hp;
+
+        // Subtle tonal air harmonic gliding upward.
+        let tone_hz = 170.0 + 290.0 * t * (1.0 - 0.35 * t);
+        phase += 2.0 * std::f32::consts::PI * tone_hz / SAMPLE_RATE as f32;
+        let air = phase.sin() * 0.085 * arch.powf(2.0);
+
+        *out = (hp * 0.95 + air) * env;
+    }
+
+    let peak = raw.iter().fold(0.0_f32, |m, v| m.max(v.abs())).max(1e-4);
+    let gain = 0.34 / peak;
+    for s in raw {
+        let clamped = (s * gain).clamp(-1.0, 1.0);
+        pcm.push((clamped * i16::MAX as f32) as i16);
+    }
+
+    let data_bytes = (pcm.len() * 2) as u32;
+    let file_size_minus_8 = 36 + data_bytes;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&file_size_minus_8.to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // Mono
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes()); // Byte rate
+    wav.extend_from_slice(&2u16.to_le_bytes()); // Block align
+    wav.extend_from_slice(&16u16.to_le_bytes()); // Bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for sample in pcm {
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+    wav
+}
+
+/// Plays the cached whoosh sound effect asynchronously without blocking the UI thread.
+pub fn play_whoosh_sound() {
+    static WHOOSH_WAV: OnceLock<Vec<u8>> = OnceLock::new();
+    let wav = WHOOSH_WAV.get_or_init(build_whoosh_wav);
+    // `SND_MEMORY` interprets `pszSound` as an in-memory RIFF/WAVE buffer with `'static` lifetime.
+    unsafe {
+        let _ = PlaySoundW(
+            PCWSTR(wav.as_ptr().cast::<u16>()),
+            None,
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoosh_wav_has_valid_riff_header_and_bounded_samples() {
+        let wav = build_whoosh_wav();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[12..16], b"fmt ");
+        assert_eq!(&wav[36..40], b"data");
+        let data_len = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
+        assert_eq!(wav.len(), 44 + data_len);
+        assert!(data_len > 10_000);
+        let peak = wav[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(peak > 5_000 && peak < 20_000, "unexpected peak amplitude: {peak}");
+    }
+}

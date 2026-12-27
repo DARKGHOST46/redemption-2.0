@@ -9,8 +9,10 @@ pub mod dpapi;
 pub mod files;
 pub mod http;
 pub mod launcher;
+pub mod media;
 pub mod monitors;
 pub mod network;
+pub mod sound;
 pub mod telemetry;
 pub mod windows;
 
@@ -21,7 +23,9 @@ pub use coexistence::{
 pub use files::optimize_safe_temp;
 pub use http::{http_get_loopback, http_post_loopback, https_get};
 pub use launcher::{DiscoveredApp, discover_start_menu_apps, open_https_url, open_path, open_settings_uri};
+pub use media::{MediaCommand, MediaMonitor, classify_media_source, upgrade_browser_youtube};
 pub use network::{WifiNetwork, connect_wifi_ssid, list_bluetooth_devices, list_wifi_networks};
+pub use sound::{build_whoosh_wav, play_whoosh_sound};
 pub use windows::foreground_window_id;
 
 use crate::{

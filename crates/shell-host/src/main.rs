@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use velvet_core::bus::{IsolatedState, MessageBus, ModuleId};
 use velvet_core::color::GlassPalette;
 use velvet_core::config::Config;
-use velvet_core::models::{BarIslandKind, SearchCategory};
+use velvet_core::models::{BarIslandKind, MediaSessionInfo, MediaSourceKind, SearchCategory};
 use velvet_core::squircle::{Rect, SquircleSpec};
 use velvet_explorer::ExplorerWorkspace;
 use velvet_glass::{
@@ -182,36 +182,61 @@ fn glyph_for_island(kind: BarIslandKind) -> GlassGlyph {
         BarIslandKind::SystemStats => GlassGlyph::None,
         BarIslandKind::QuickSettings => GlassGlyph::Sliders,
         BarIslandKind::Clock => GlassGlyph::Clock,
+        BarIslandKind::MoState => GlassGlyph::MoStateActivity,
     }
 }
 
-fn to_glass_scene(scene: &BarScene) -> GlassScene {
-    let is_orb = scene.islands.len() == 1 && scene.islands[0].action == BarAction::ExpandFromOrb;
+fn glyph_for_media(media: Option<&MediaSessionInfo>) -> GlassGlyph {
+    match media.map(|m| m.source_kind) {
+        Some(MediaSourceKind::YouTube) => GlassGlyph::MoStateYouTube,
+        Some(MediaSourceKind::Spotify) => GlassGlyph::MoStateSpotify,
+        Some(MediaSourceKind::Music) => GlassGlyph::MoStateMusic,
+        _ => GlassGlyph::MoStateActivity,
+    }
+}
+
+fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassScene {
     let cards = scene
         .islands
         .iter()
         .enumerate()
-        .map(|(idx, island)| GlassCardView {
-            id: if is_orb { 99 } else { idx as u32 + 1 },
-            spec: island.spec,
-            glyph: glyph_for_island(island.kind),
-            primary: island.primary_text.clone(),
-            secondary: island.secondary_text.clone(),
-            hovered: island.hovered,
-            pressed: island.pressed,
-            active: island.active,
-            accent_dot: island.accent_dot,
-            chips: island
-                .chips
-                .iter()
-                .map(|c| GlassChipView {
-                    rect: c.rect,
-                    radius: c.radius,
-                    label: c.label.clone(),
-                    active: c.active,
-                    hovered: c.hovered,
-                })
-                .collect(),
+        .map(|(idx, island)| {
+            let is_orb_card = island.action == BarAction::ExpandFromOrb;
+            let is_mostate = island.kind == BarIslandKind::MoState;
+            let id = if is_orb_card {
+                99
+            } else if is_mostate {
+                98
+            } else {
+                idx as u32 + 1
+            };
+            let glyph = if is_mostate {
+                glyph_for_media(media)
+            } else {
+                glyph_for_island(island.kind)
+            };
+            GlassCardView {
+                id,
+                spec: island.spec,
+                glyph,
+                primary: island.primary_text.clone(),
+                secondary: island.secondary_text.clone(),
+                hovered: island.hovered,
+                pressed: island.pressed,
+                active: island.active,
+                accent_dot: island.accent_dot,
+                chips: island
+                    .chips
+                    .iter()
+                    .map(|c| GlassChipView {
+                        rect: c.rect,
+                        radius: c.radius,
+                        label: c.label.clone(),
+                        active: c.active,
+                        hovered: c.hovered,
+                    })
+                    .collect(),
+            }
         })
         .collect();
 
@@ -522,6 +547,7 @@ struct TaskWatcher {
 #[cfg(windows)]
 struct ShellRuntime {
     platform: velvet_platform::WindowsPlatform,
+    media: velvet_platform::MediaMonitor,
     bus: MessageBus<BarAction>,
     watcher: IsolatedState<TaskWatcher>,
     assistant: IsolatedState<LocalAssistant>,
@@ -637,6 +663,7 @@ impl ShellRuntime {
 
         Self {
             platform: velvet_platform::WindowsPlatform::new(),
+            media: velvet_platform::MediaMonitor::new(),
             bus: MessageBus::new(32),
             watcher: IsolatedState::new(
                 ModuleId::TaskManager,
@@ -930,6 +957,11 @@ impl ShellRuntime {
         let windows = self.platform.list_windows().unwrap_or_default();
         let has_open_app = windows.iter().any(|w| !w.minimized && w.monitor_id == monitor_id);
         let foreground_window_id = velvet_platform::foreground_window_id();
+        let mut media = self.media.current();
+        if let Some(ref mut m) = media {
+            let titles: Vec<String> = windows.iter().map(|w| w.title.clone()).collect();
+            velvet_platform::upgrade_browser_youtube(m, &titles);
+        }
 
         BarSnapshot {
             windows,
@@ -980,6 +1012,7 @@ impl ShellRuntime {
             taskbar_replaced: explorer_taskbar_hidden(),
             has_open_app,
             foreground_window_id,
+            media,
             clock_time,
             clock_date,
             fullscreen: self.platform.is_fullscreen_active(monitor_id).unwrap_or(false),
@@ -1017,11 +1050,16 @@ fn route_target(action: &BarAction) -> ModuleId {
         | BarAction::ToggleReplaceTaskbar
         | BarAction::OpenTraySubview(_)
         | BarAction::ConnectWifi(_)
+        | BarAction::MediaPlayPause
+        | BarAction::MediaNext
+        | BarAction::MediaPrev
         | BarAction::OpenSystemSetting(_) => ModuleId::Platform,
         BarAction::TogglePanel(_)
         | BarAction::CycleBarLayout
         | BarAction::ToggleTheme
         | BarAction::ToggleAutoHide
+        | BarAction::ToggleMoState
+        | BarAction::ToggleMoStateSound
         | BarAction::ExpandFromOrb
         | BarAction::CollapseToOrb
         | BarAction::StartFocusTimer(_)
@@ -1101,7 +1139,7 @@ fn run_shell_mode(
 
     let palette = GlassPalette::from_theme(cfg.theme, GlassPalette::default_accent());
     let motion = MotionProfile::new(cfg.motion.style, cfg.motion.reduced_motion);
-    let initial_scene = to_glass_scene(&bar_scene);
+    let initial_scene = to_glass_scene(&bar_scene, snapshot.media.as_ref());
 
     println!(
         "Redemption {}: live portable squircle shell active on {} (Quick Settings -> Exit Redemption closes & restores taskbar).",
@@ -1375,6 +1413,30 @@ fn run_shell_mode(
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                         changed = true;
                     }
+                    BarAction::MediaPlayPause => {
+                        rt.media.send(velvet_platform::MediaCommand::TogglePlayPause);
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            velvet_platform::play_whoosh_sound();
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::MediaNext => {
+                        rt.media.send(velvet_platform::MediaCommand::Next);
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            velvet_platform::play_whoosh_sound();
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::MediaPrev => {
+                        rt.media.send(velvet_platform::MediaCommand::Previous);
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            velvet_platform::play_whoosh_sound();
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
                     BarAction::Noop => {}
                     BarAction::OpenExplorerEntry(path_str) => {
                         let path = PathBuf::from(&path_str);
@@ -1463,12 +1525,32 @@ fn run_shell_mode(
                         changed = true;
                     }
                     other => {
+                        let prev_panel = controller.active_panel;
+                        let prev_sound = cfg.mostate.sound;
                         changed = controller.apply_local_action(&mut cfg, &other);
                         if matches!(
                             other,
-                            BarAction::CycleBarLayout | BarAction::ToggleTheme | BarAction::ToggleAutoHide
+                            BarAction::CycleBarLayout
+                                | BarAction::ToggleTheme
+                                | BarAction::ToggleAutoHide
+                                | BarAction::ToggleMoState
+                                | BarAction::ToggleMoStateSound
                         ) {
                             save_user_config(&cfg);
+                        }
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            let toggled_mostate = prev_panel != controller.active_panel
+                                && controller.active_panel == Some(OpenPanel::MoState);
+                            let closed_mostate =
+                                prev_panel == Some(OpenPanel::MoState) && controller.active_panel.is_none();
+                            let enabled_sound = !prev_sound && cfg.mostate.sound;
+                            if toggled_mostate
+                                || closed_mostate
+                                || enabled_sound
+                                || matches!(other, BarAction::ExpandFromOrb | BarAction::CollapseToOrb)
+                            {
+                                velvet_platform::play_whoosh_sound();
+                            }
                         }
                         if matches!(other, BarAction::CycleTaskSort | BarAction::ToggleTaskMgrView) {
                             snapshot = rt.snapshot(&controller, &cfg, &monitor.id, true, false);
@@ -1487,7 +1569,7 @@ fn run_shell_mode(
             let next_palette = GlassPalette::from_theme(cfg.theme, GlassPalette::default_accent());
             let next_motion = MotionProfile::new(cfg.motion.style, cfg.motion.reduced_motion);
             Some(OverlayCommand::Update {
-                scene: Box::new(to_glass_scene(&bar_scene)),
+                scene: Box::new(to_glass_scene(&bar_scene, snapshot.media.as_ref())),
                 palette: next_palette,
                 motion: next_motion,
                 keyboard_focus: controller.wants_keyboard(),
@@ -1916,7 +1998,7 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
 
     let render_one = |name: &str, ctrl: &BarController, c: &Config, s: &BarSnapshot| -> Result<(), String> {
         let bar_scene = ctrl.build_scene(c, &monitor, s);
-        let glass_scene = to_glass_scene(&bar_scene);
+        let glass_scene = to_glass_scene(&bar_scene, s.media.as_ref());
         let bgra = device
             .render_scene_offscreen_bgra(w, h, 1.0, &glass_scene, &palette)
             .map_err(|e| e.to_string())?;
@@ -1974,8 +2056,21 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
     ctrl6.tray_subview = TraySubview::Wifi;
     render_one("preview-wifi.bgra", &ctrl6, &cfg, &wifi_snap)?;
 
+    let mut mostate_snap = base_snap.clone();
+    mostate_snap.media = Some(MediaSessionInfo {
+        title: "Late Night Rust Lo-Fi Mix".to_string(),
+        artist: "ChillLab · Chrome".to_string(),
+        source_app: "YouTube".to_string(),
+        source_kind: MediaSourceKind::YouTube,
+        is_playing: true,
+    });
+    let mut ctrl7 = BarController::new();
+    ctrl7.active_window_id = Some(1);
+    ctrl7.active_panel = Some(OpenPanel::MoState);
+    render_one("preview-mostate.bgra", &ctrl7, &cfg, &mostate_snap)?;
+
     println!(
-        "Exported 6 real Direct2D previews ({w}x{h} BGRA) to {}",
+        "Exported 7 real Direct2D previews ({w}x{h} BGRA) to {}",
         out_dir.display()
     );
     Ok(())

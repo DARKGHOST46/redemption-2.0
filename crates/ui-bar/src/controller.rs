@@ -6,8 +6,8 @@ use crate::{BarLayoutEngine, PillState};
 use velvet_core::color::ThemeMode;
 use velvet_core::config::{BarLayout, Config, Edge};
 use velvet_core::models::{
-    BarIslandKind, DriveInfo, DriveKind, FileEntry, MonitorInfo, ProcessSample, SearchItem, SystemSnapshot,
-    WindowSummary,
+    BarIslandKind, DriveInfo, DriveKind, FileEntry, MediaSessionInfo, MediaSourceKind, MonitorInfo,
+    ProcessSample, SearchItem, SystemSnapshot, WindowSummary,
 };
 use velvet_core::squircle::{Point, Rect, SquircleSpec};
 
@@ -21,6 +21,7 @@ pub enum OpenPanel {
     ExplorerPanel,
     QuickSettings,
     ClockCalendar,
+    MoState,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,6 +66,11 @@ pub enum BarAction {
     ToggleAutostart,
     ToggleReplaceTaskbar,
     ToggleAutoHide,
+    ToggleMoState,
+    ToggleMoStateSound,
+    MediaPlayPause,
+    MediaNext,
+    MediaPrev,
     ExpandFromOrb,
     CollapseToOrb,
     OpenSystemSetting(String),
@@ -109,6 +115,7 @@ pub struct BarSnapshot {
     pub taskbar_replaced: bool,
     pub has_open_app: bool,
     pub foreground_window_id: Option<u64>,
+    pub media: Option<MediaSessionInfo>,
     pub clock_time: String,
     pub clock_date: String,
     pub fullscreen: bool,
@@ -400,6 +407,18 @@ impl BarController {
         self.last_foreground_id = snapshot.foreground_window_id;
     }
 
+    pub fn should_show_mostate(&self, config: &Config, snapshot: &BarSnapshot) -> bool {
+        if !config.mostate.enabled {
+            return false;
+        }
+        if self.active_panel == Some(OpenPanel::MoState) {
+            return true;
+        }
+        let media_playing = snapshot.media.as_ref().is_some_and(|m| m.is_playing);
+        let timer_active = self.timer_remaining_secs.is_some();
+        !snapshot.has_open_app || media_playing || timer_active || snapshot.ai_busy
+    }
+
     pub fn is_collapsed_to_orb(&self, config: &Config, snapshot: &BarSnapshot) -> bool {
         if self.active_panel.is_some() {
             return false;
@@ -554,6 +573,17 @@ impl BarController {
                 }
                 true
             }
+            BarAction::ToggleMoState => {
+                config.mostate.enabled = !config.mostate.enabled;
+                if !config.mostate.enabled && self.active_panel == Some(OpenPanel::MoState) {
+                    self.active_panel = None;
+                }
+                true
+            }
+            BarAction::ToggleMoStateSound => {
+                config.mostate.sound = !config.mostate.sound;
+                true
+            }
             BarAction::ExpandFromOrb => {
                 self.orb_expanded = true;
                 self.force_orb = false;
@@ -603,21 +633,30 @@ impl BarController {
             let action = BarAction::ExpandFromOrb;
             let hovered = self.hovered_action.as_ref() == Some(&action);
             let pressed = self.pressed_action.as_ref() == Some(&action);
+            let mut islands = vec![IslandCard {
+                kind: BarIslandKind::Start,
+                spec,
+                primary_text: String::new(),
+                secondary_text: String::new(),
+                hovered,
+                pressed,
+                active: false,
+                accent_dot: false,
+                chips: Vec::new(),
+                action,
+            }];
+            if self.should_show_mostate(config, snapshot) {
+                islands.push(self.build_mostate_island(monitor, snapshot));
+            }
+            let panel = if self.active_panel == Some(OpenPanel::MoState) && config.mostate.enabled {
+                Some(self.build_panel(OpenPanel::MoState, config, monitor, snapshot, &islands, 0.0))
+            } else {
+                None
+            };
             return BarScene {
                 visible: true,
-                islands: vec![IslandCard {
-                    kind: BarIslandKind::Start,
-                    spec,
-                    primary_text: String::new(),
-                    secondary_text: String::new(),
-                    hovered,
-                    pressed,
-                    active: false,
-                    accent_dot: false,
-                    chips: Vec::new(),
-                    action,
-                }],
-                panel: None,
+                islands,
+                panel,
             };
         }
 
@@ -738,6 +777,7 @@ impl BarController {
                     false,
                     Vec::new(),
                 ),
+                BarIslandKind::MoState => (String::new(), String::new(), false, Vec::new()),
             };
 
             islands.push(IslandCard {
@@ -754,6 +794,10 @@ impl BarController {
             });
         }
 
+        if self.should_show_mostate(config, snapshot) {
+            islands.push(self.build_mostate_island(monitor, snapshot));
+        }
+
         let panel = self
             .active_panel
             .map(|kind| self.build_panel(kind, config, monitor, snapshot, &islands, ram_pct));
@@ -762,6 +806,101 @@ impl BarController {
             visible: true,
             islands,
             panel,
+        }
+    }
+
+    fn build_mostate_island(&self, monitor: &MonitorInfo, snapshot: &BarSnapshot) -> IslandCard {
+        let watcher_alert = ["Leak", "Spike", "Suspicious", "High"]
+            .iter()
+            .any(|p| snapshot.task_health_summary.starts_with(p));
+        let (width, primary, secondary, accent_dot) = if let Some(media) = &snapshot.media {
+            let source_label = match media.source_kind {
+                MediaSourceKind::YouTube => "YouTube",
+                MediaSourceKind::Spotify => "Spotify",
+                _ => {
+                    if media.source_app.is_empty() {
+                        "Media"
+                    } else {
+                        media.source_app.as_str()
+                    }
+                }
+            };
+            let sub = if !media.artist.is_empty() {
+                format!("{source_label} · {}", truncate_label(&media.artist, 20))
+            } else if media.is_playing {
+                format!("{source_label} · Playing")
+            } else {
+                format!("{source_label} · Paused")
+            };
+            let title = if media.title.is_empty() {
+                format!("MoState™ · {source_label}")
+            } else {
+                truncate_label(&media.title, 26)
+            };
+            (340.0_f32, title, sub, media.is_playing)
+        } else if let Some(timer_text) = self.format_timer() {
+            (
+                244.0_f32,
+                timer_text,
+                "MoState™ · Focus".to_string(),
+                !self.timer_paused,
+            )
+        } else if snapshot.ai_busy {
+            (
+                256.0_f32,
+                "Qwen3 Thinking…".to_string(),
+                "MoState™ · Local AI".to_string(),
+                true,
+            )
+        } else if watcher_alert {
+            (
+                286.0_f32,
+                truncate_label(&snapshot.task_health_summary, 28),
+                "MoState™ · Watcher".to_string(),
+                true,
+            )
+        } else if let Some(active_win) = snapshot
+            .windows
+            .iter()
+            .find(|w| self.active_window_id == Some(w.id) && !w.minimized)
+            .or_else(|| snapshot.windows.iter().find(|w| !w.minimized))
+        {
+            (
+                276.0_f32,
+                truncate_label(&friendly_activity_title(&active_win.title), 26),
+                "MoState™ · Active".to_string(),
+                false,
+            )
+        } else {
+            (
+                206.0_f32,
+                "MoState™".to_string(),
+                if snapshot.ai_ready {
+                    "Ready · Qwen3 AI".to_string()
+                } else {
+                    "Ready · Watcher".to_string()
+                },
+                snapshot.ai_ready,
+            )
+        };
+
+        let clamped_w = width.min((monitor.bounds.w - 32.0).max(160.0));
+        let h = 38.0_f32;
+        let x = monitor.bounds.center().x - clamped_w * 0.5;
+        let y = monitor.bounds.y + 10.0;
+        let action = BarAction::TogglePanel(OpenPanel::MoState);
+        IslandCard {
+            kind: BarIslandKind::MoState,
+            spec: SquircleSpec::new(Rect::new(x, y, clamped_w, h), 19.0, 0.72),
+            primary_text: primary,
+            secondary_text: secondary,
+            hovered: self.hovered_island == Some(BarIslandKind::MoState)
+                && self.hovered_action.as_ref() == Some(&action),
+            pressed: self.pressed_action.as_ref() == Some(&action),
+            active: self.active_panel == Some(OpenPanel::MoState),
+            accent_dot,
+            chips: Vec::new(),
+            action,
         }
     }
 
@@ -778,6 +917,7 @@ impl BarController {
             OpenPanel::ExplorerPanel => 760.0_f32,
             OpenPanel::SystemMonitor => 620.0_f32,
             OpenPanel::AiChat => 580.0_f32,
+            OpenPanel::MoState => 540.0_f32,
             OpenPanel::StartHub | OpenPanel::QuickSettings => 432.0_f32,
             _ => 356.0_f32,
         }
@@ -788,8 +928,9 @@ impl BarController {
             OpenPanel::SystemMonitor | OpenPanel::AiChat => {
                 456.0_f32.min((monitor.work_area.h - 76.0).max(340.0))
             }
-            OpenPanel::QuickSettings => 446.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
+            OpenPanel::QuickSettings => 516.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
             OpenPanel::StartHub => 348.0,
+            OpenPanel::MoState => 236.0,
             OpenPanel::PillHome => 242.0,
             OpenPanel::WeatherCard | OpenPanel::ClockCalendar => 206.0,
         };
@@ -805,10 +946,15 @@ impl BarController {
             monitor.work_area.x + 12.0,
             (monitor.work_area.right() - panel_w - 12.0).max(monitor.work_area.x + 12.0),
         );
-        let y = match config.bar.edge {
-            Edge::Bottom => (owner_rect.y - panel_h - gap).max(monitor.work_area.y + 12.0),
-            Edge::Top => (owner_rect.bottom() + gap)
-                .min((monitor.work_area.bottom() - panel_h - 12.0).max(monitor.work_area.y + 12.0)),
+        let y = if kind == OpenPanel::MoState {
+            (owner_rect.bottom() + 10.0)
+                .min((monitor.bounds.bottom() - panel_h - 12.0).max(monitor.bounds.y + 12.0))
+        } else {
+            match config.bar.edge {
+                Edge::Bottom => (owner_rect.y - panel_h - gap).max(monitor.work_area.y + 12.0),
+                Edge::Top => (owner_rect.bottom() + gap)
+                    .min((monitor.work_area.bottom() - panel_h - 12.0).max(monitor.work_area.y + 12.0)),
+            }
         };
         let spec = SquircleSpec::new(Rect::new(x, y, panel_w, panel_h), 24.0, 0.70);
 
@@ -1309,6 +1455,8 @@ impl BarController {
                     let autostart_mark = if snapshot.autostart_enabled { "✓" } else { "○" };
                     let replace_mark = if snapshot.taskbar_replaced { "✓" } else { "○" };
                     let autohide_mark = if config.bar.auto_hide { "✓" } else { "○" };
+                    let mostate_mark = if config.mostate.enabled { "✓" } else { "○" };
+                    let sound_mark = if config.mostate.sound { "✓" } else { "○" };
                     title = "System Tray & Quick Settings".to_string();
                     subtitle = format!(
                         "{} running apps · Inline Wi-Fi & Bluetooth flyouts",
@@ -1373,6 +1521,18 @@ impl BarController {
                             "Auto-restores on exit".to_string(),
                             snapshot.taskbar_replaced,
                             BarAction::ToggleReplaceTaskbar,
+                        ),
+                        (
+                            format!("{mostate_mark} MoState™ Island"),
+                            "Top-center activity".to_string(),
+                            config.mostate.enabled,
+                            BarAction::ToggleMoState,
+                        ),
+                        (
+                            format!("{sound_mark} Whoosh SFX"),
+                            "MoState™ expand audio".to_string(),
+                            config.mostate.sound,
+                            BarAction::ToggleMoStateSound,
                         ),
                         (
                             "File Explorer".to_string(),
@@ -1626,6 +1786,139 @@ impl BarController {
                     ];
                 }
             }
+            OpenPanel::MoState => {
+                let sound_label = if config.mostate.sound {
+                    "Sound: On"
+                } else {
+                    "Sound: Off"
+                };
+                if let Some(media) = &snapshot.media {
+                    let source_label = match media.source_kind {
+                        MediaSourceKind::YouTube => "YouTube",
+                        MediaSourceKind::Spotify => "Spotify",
+                        _ => "Media",
+                    };
+                    let state_word = if media.is_playing { "Playing" } else { "Paused" };
+                    title = format!("MoState™ · {source_label}");
+                    subtitle = format!(
+                        "{state_word} · {} · Adaptable media controls",
+                        if media.source_app.is_empty() {
+                            source_label
+                        } else {
+                            media.source_app.as_str()
+                        }
+                    );
+                    row_top_y = spec.rect.y + 68.0;
+                    row_defs.push((
+                        truncate_label(&media.title, 48),
+                        state_word.to_string(),
+                        media.is_playing,
+                        false,
+                        0,
+                        BarAction::MediaPlayPause,
+                    ));
+                    row_defs.push((
+                        if media.artist.is_empty() {
+                            format!("Source: {source_label}")
+                        } else {
+                            truncate_label(&media.artist, 48)
+                        },
+                        source_label.to_string(),
+                        false,
+                        false,
+                        0,
+                        BarAction::Noop,
+                    ));
+                    button_defs = vec![
+                        (
+                            "⏮ Prev".to_string(),
+                            "Previous".to_string(),
+                            false,
+                            BarAction::MediaPrev,
+                        ),
+                        (
+                            if media.is_playing { "⏸ Pause" } else { "▶ Play" }.to_string(),
+                            state_word.to_string(),
+                            media.is_playing,
+                            BarAction::MediaPlayPause,
+                        ),
+                        (
+                            "Next ⏭".to_string(),
+                            "Skip track".to_string(),
+                            false,
+                            BarAction::MediaNext,
+                        ),
+                        (
+                            sound_label.to_string(),
+                            "Whoosh SFX".to_string(),
+                            config.mostate.sound,
+                            BarAction::ToggleMoStateSound,
+                        ),
+                        (
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                } else {
+                    title = "MoState™".to_string();
+                    subtitle = if snapshot.ai_ready {
+                        "Adaptive Dynamic Island · Qwen3 & Watcher ready".to_string()
+                    } else {
+                        "Adaptive Dynamic Island · Watcher active".to_string()
+                    };
+                    stats = vec![
+                        PanelStatRow {
+                            label: "CPU".to_string(),
+                            value: format!("{:.0}%", snapshot.system.cpu_total_percent),
+                            fill_ratio: (snapshot.system.cpu_total_percent / 100.0).clamp(0.0, 1.0),
+                        },
+                        PanelStatRow {
+                            label: "Memory".to_string(),
+                            value: format!("{used_gib:.1} / {total_gib:.1} GiB"),
+                            fill_ratio: (ram_pct / 100.0).clamp(0.0, 1.0),
+                        },
+                    ];
+                    button_defs = vec![
+                        (
+                            "5m Focus".to_string(),
+                            "Short sprint".to_string(),
+                            false,
+                            BarAction::StartFocusTimer(300),
+                        ),
+                        (
+                            "25m Focus".to_string(),
+                            "Deep work".to_string(),
+                            false,
+                            BarAction::StartFocusTimer(1500),
+                        ),
+                        (
+                            "Qwen3 AI".to_string(),
+                            if snapshot.ai_ready {
+                                "Open chat"
+                            } else {
+                                "Install AI"
+                            }
+                            .to_string(),
+                            snapshot.ai_ready,
+                            BarAction::TogglePanel(OpenPanel::AiChat),
+                        ),
+                        (
+                            sound_label.to_string(),
+                            "Whoosh SFX".to_string(),
+                            config.mostate.sound,
+                            BarAction::ToggleMoStateSound,
+                        ),
+                        (
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                }
+            }
             OpenPanel::ClockCalendar => {
                 title = snapshot.clock_time.clone();
                 subtitle = snapshot.clock_date.clone();
@@ -1829,6 +2122,21 @@ fn short_app_label(app_id: &str, title: &str) -> String {
     truncate_label(&cap, 10)
 }
 
+fn friendly_activity_title(title: &str) -> String {
+    let low = title.to_ascii_lowercase();
+    if low.contains("youtube") {
+        let cleaned = title
+            .replace(" - YouTube", "")
+            .replace(" - Google Chrome", "")
+            .replace(" - Microsoft Edge", "");
+        format!("YouTube · {}", cleaned.trim())
+    } else if low.contains("spotify") {
+        format!("Spotify · {}", title.trim())
+    } else {
+        title.trim().to_string()
+    }
+}
+
 fn truncate_label(s: &str, max_chars: usize) -> String {
     let count = s.chars().count();
     if count <= max_chars {
@@ -1893,6 +2201,7 @@ fn island_primary_action(kind: BarIslandKind) -> BarAction {
         BarIslandKind::SystemStats => BarAction::TogglePanel(OpenPanel::SystemMonitor),
         BarIslandKind::QuickSettings => BarAction::TogglePanel(OpenPanel::QuickSettings),
         BarIslandKind::Clock => BarAction::TogglePanel(OpenPanel::ClockCalendar),
+        BarIslandKind::MoState => BarAction::TogglePanel(OpenPanel::MoState),
     }
 }
 
@@ -1906,6 +2215,7 @@ fn panel_for_island(kind: BarIslandKind) -> Option<OpenPanel> {
         BarIslandKind::SystemStats => Some(OpenPanel::SystemMonitor),
         BarIslandKind::QuickSettings => Some(OpenPanel::QuickSettings),
         BarIslandKind::Clock => Some(OpenPanel::ClockCalendar),
+        BarIslandKind::MoState => Some(OpenPanel::MoState),
     }
 }
 
@@ -1919,6 +2229,7 @@ fn island_for_panel(panel: OpenPanel) -> BarIslandKind {
         OpenPanel::ExplorerPanel => BarIslandKind::Apps,
         OpenPanel::QuickSettings => BarIslandKind::QuickSettings,
         OpenPanel::ClockCalendar => BarIslandKind::Clock,
+        OpenPanel::MoState => BarIslandKind::MoState,
     }
 }
 
@@ -2117,6 +2428,7 @@ mod tests {
         let mut ctrl = BarController::new();
         let orb_scene = ctrl.build_scene(&cfg, &m, &snap);
         assert!(orb_scene.visible);
+        // App open & no background playback -> MoState™ hides cleanly; only the 44x44 orb shows.
         assert_eq!(orb_scene.islands.len(), 1);
         let orb = &orb_scene.islands[0];
         assert_eq!(orb.spec.rect.w, 44.0);
@@ -2131,10 +2443,79 @@ mod tests {
         let expanded_scene = ctrl.build_scene(&cfg, &m, &snap);
         assert_eq!(expanded_scene.islands.len(), 8);
 
+        // No window open (Desktop) -> MoState™ reappears cleanly at top center.
         snap.has_open_app = false;
         ctrl.sync_window_activity(&snap);
         let desktop_scene = ctrl.build_scene(&cfg, &m, &snap);
-        assert_eq!(desktop_scene.islands.len(), 8);
+        assert_eq!(desktop_scene.islands.len(), 9);
+
+        // Option toggle disables MoState™ even on Desktop.
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleMoState));
+        assert_eq!(ctrl.build_scene(&cfg, &m, &snap).islands.len(), 8);
+    }
+
+    #[test]
+    fn mostate_adapts_to_youtube_media_and_exposes_playback_controls() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.media = Some(MediaSessionInfo {
+            title: "Coding Mix 2026".to_string(),
+            artist: "ChillLab".to_string(),
+            source_app: "YouTube".to_string(),
+            source_kind: MediaSourceKind::YouTube,
+            is_playing: true,
+        });
+
+        let mut ctrl = BarController::new();
+        let scene = ctrl.build_scene(&cfg, &m, &snap);
+        let island = scene
+            .islands
+            .iter()
+            .find(|i| i.kind == BarIslandKind::MoState)
+            .expect("MoState island present");
+        assert!(island.spec.rect.y < m.bounds.y + 20.0);
+        assert!((island.spec.rect.center().x - m.bounds.center().x).abs() < 1.0);
+        assert_eq!(island.primary_text, "Coding Mix 2026");
+        assert!(island.secondary_text.contains("YouTube"));
+        assert!(island.accent_dot);
+
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::MoState)));
+        let open_scene = ctrl.build_scene(&cfg, &m, &snap);
+        let panel = open_scene.panel.as_ref().expect("MoState dropdown open");
+        assert_eq!(panel.title, "MoState™ · YouTube");
+        assert!(panel.spec.rect.y > island.spec.rect.bottom());
+        assert_eq!(panel.buttons.len(), 5);
+        assert_eq!(panel.buttons[0].action, BarAction::MediaPrev);
+        assert_eq!(panel.buttons[1].action, BarAction::MediaPlayPause);
+        assert_eq!(panel.buttons[2].action, BarAction::MediaNext);
+        assert_eq!(panel.buttons[3].action, BarAction::ToggleMoStateSound);
+
+        let before_sfx = cfg.mostate.sound;
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleMoStateSound));
+        assert_ne!(cfg.mostate.sound, before_sfx);
+
+        // Closing MoState™ while an app is open and media is paused hides it completely.
+        ctrl.active_panel = None;
+        snap.has_open_app = true;
+        snap.media.as_mut().unwrap().is_playing = false;
+        let hidden_scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert!(
+            !hidden_scene
+                .islands
+                .iter()
+                .any(|i| i.kind == BarIslandKind::MoState)
+        );
+
+        // Background playback brings MoState™ back even with an open app.
+        snap.media.as_mut().unwrap().is_playing = true;
+        let playing_scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert!(
+            playing_scene
+                .islands
+                .iter()
+                .any(|i| i.kind == BarIslandKind::MoState)
+        );
     }
 
     #[test]
