@@ -6,7 +6,7 @@ pub mod controller;
 
 pub use controller::{
     BarAction, BarChip, BarController, BarScene, BarSnapshot, FloatingPanel, IslandCard, OpenPanel,
-    PanelButton, PanelListRow, PanelSparkline, PanelStatRow, PanelTile, TileKind,
+    PanelButton, PanelListRow, PanelSparkline, PanelStatRow, PanelTile, TileKind, TraySubview,
 };
 
 use velvet_core::config::{BarLayout, Config, Edge};

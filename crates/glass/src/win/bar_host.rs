@@ -571,6 +571,7 @@ impl HostState {
                     self.cards[idx].last_spec = card.spec;
                 }
 
+                let active_changed = self.cards[idx].last_card.active != card.active;
                 if geometry_changed || content_changed {
                     let local = self.local_rect(card.spec.rect);
                     let target_px = surface_px(local, scale);
@@ -585,6 +586,9 @@ impl HostState {
                     vis.last_card = card.clone();
                 }
 
+                if active_changed {
+                    self.animate_morph_pulse(&self.cards[idx].container, 0.93, 0.0, 0.80);
+                }
                 if hover_changed || (geometry_changed && card.hovered) {
                     self.cards[idx].hovered = card.hovered;
                     self.animate_hover(&self.cards[idx].container, card);
@@ -601,10 +605,13 @@ impl HostState {
                 let same_panel = self.panel.as_ref().is_some_and(|p| p.id == panel.id);
                 if same_panel {
                     let local = self.local_rect(panel.spec.rect);
+                    let prev_local =
+                        self.local_rect(self.panel.as_ref().expect("checked same_panel").last_spec.rect);
                     let target_px = surface_px(local, scale);
                     let local_panel = self.local_panel_copy(panel);
                     let p = self.panel.as_mut().expect("checked same_panel");
                     let geometry_changed = p.last_spec != panel.spec;
+                    let view_switched = p.last_panel.title != panel.title;
                     let content_changed = p.last_panel != *panel || palette_changed;
 
                     if palette_changed && let Some(brush) = &self.backdrop_brush {
@@ -615,9 +622,37 @@ impl HostState {
                             X: local.w,
                             Y: local.h,
                         });
-                        let _ = p.container.SetOffset(Vector3 {
-                            X: local.x,
-                            Y: local.y,
+                        if let Some(spring) = self.motion.squircle_expand()
+                            && let Ok(ax) = self.compositor.CreateSpringScalarAnimation()
+                            && let Ok(ay) = self.compositor.CreateSpringScalarAnimation()
+                        {
+                            let _ = ax.SetDampingRatio(spring.zeta);
+                            let _ = ax.SetPeriod(time_span(spring.compositor_period()));
+                            let _ = ay.SetDampingRatio(spring.zeta);
+                            let _ = ay.SetPeriod(time_span(spring.compositor_period()));
+                            if let (Ok(ix), Ok(fx), Ok(iy), Ok(fy)) = (
+                                single(prev_local.x),
+                                single(local.x),
+                                single(prev_local.y),
+                                single(local.y),
+                            ) {
+                                let _ = ax.SetInitialValue(&ix);
+                                let _ = ax.SetFinalValue(&fx);
+                                let _ = ay.SetInitialValue(&iy);
+                                let _ = ay.SetFinalValue(&fy);
+                                let _ = p.container.StartAnimation(&HSTRING::from("Offset.X"), &ax);
+                                let _ = p.container.StartAnimation(&HSTRING::from("Offset.Y"), &ay);
+                            }
+                        } else {
+                            let _ = p.container.SetOffset(Vector3 {
+                                X: local.x,
+                                Y: local.y,
+                                Z: 0.0,
+                            });
+                        }
+                        let _ = p.container.SetCenterPoint(Vector3 {
+                            X: local.w * 0.5,
+                            Y: local.h,
                             Z: 0.0,
                         });
                         let _ = p.backdrop.SetSize(Vector2 {
@@ -650,6 +685,10 @@ impl HostState {
                             paint_panel_content(dc, factory, text, &local_panel, pal)
                         })?;
                         p.last_panel = panel.clone();
+                    }
+                    if view_switched {
+                        let container_clone = p.container.clone();
+                        self.animate_morph_pulse(&container_clone, 0.96, 8.0, 0.72);
                     }
                 } else {
                     if let Some(old) = self.panel.take() {
@@ -827,15 +866,8 @@ impl HostState {
             .and_then(|c| c.InsertAtTop(&chrome))
             .map_err(|e| GlassError::BackendUnavailable(format!("InsertAtTop(panel chrome): {e}")))?;
 
-        if animate_open
-            && let Some(spring) = self.motion.squircle_expand()
-            && let Ok(anim) = self.compositor.CreateSpringScalarAnimation()
-        {
-            let _ = anim.SetDampingRatio(spring.zeta);
-            let _ = anim.SetPeriod(time_span(spring.compositor_period()));
-            let _ = anim.SetInitialValue(&single(local.y + 18.0)?);
-            let _ = anim.SetFinalValue(&single(local.y)?);
-            let _ = container.StartAnimation(&HSTRING::from("Offset.Y"), &anim);
+        if animate_open {
+            self.animate_morph_pulse(&container, 0.92, 22.0, 0.25);
         }
 
         Ok(InteractivePanelVisual {
@@ -911,6 +943,47 @@ impl HostState {
             .map_err(|e| GlassError::BackendUnavailable(format!("CreateSpriteVisual: {e}")))?;
         let _ = visual.SetBrush(&brush);
         Ok((visual, surface))
+    }
+
+    fn animate_morph_pulse(
+        &self,
+        container: &ContainerVisual,
+        start_scale: f32,
+        y_drop: f32,
+        start_opacity: f32,
+    ) {
+        let Some(spring) = self.motion.squircle_expand() else {
+            return;
+        };
+        let period = time_span(spring.compositor_period());
+        if y_drop.abs() > 0.1
+            && let Ok(off) = container.Offset()
+            && let Ok(anim_y) = self.compositor.CreateSpringScalarAnimation()
+            && let (Ok(iv), Ok(fv)) = (single(off.Y + y_drop), single(off.Y))
+        {
+            let _ = anim_y.SetDampingRatio(spring.zeta);
+            let _ = anim_y.SetPeriod(period);
+            let _ = anim_y.SetInitialValue(&iv);
+            let _ = anim_y.SetFinalValue(&fv);
+            let _ = container.StartAnimation(&HSTRING::from("Offset.Y"), &anim_y);
+        }
+        for axis in ["Scale.X", "Scale.Y"] {
+            if let Ok(anim_s) = self.compositor.CreateSpringScalarAnimation()
+                && let (Ok(iv), Ok(fv)) = (single(start_scale), single(1.0))
+            {
+                let _ = anim_s.SetDampingRatio(spring.zeta);
+                let _ = anim_s.SetPeriod(period);
+                let _ = anim_s.SetInitialValue(&iv);
+                let _ = anim_s.SetFinalValue(&fv);
+                let _ = container.StartAnimation(&HSTRING::from(axis), &anim_s);
+            }
+        }
+        if let Ok(anim_o) = self.compositor.CreateScalarKeyFrameAnimation() {
+            let _ = anim_o.InsertKeyFrame(0.0, start_opacity);
+            let _ = anim_o.InsertKeyFrame(1.0, 1.0);
+            let _ = anim_o.SetDuration(time_span(std::time::Duration::from_millis(180)));
+            let _ = container.StartAnimation(&HSTRING::from("Opacity"), &anim_o);
+        }
     }
 
     fn animate_hover(&self, container: &ContainerVisual, card: &GlassCardView) {

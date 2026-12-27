@@ -23,6 +23,14 @@ pub enum OpenPanel {
     ClockCalendar,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TraySubview {
+    #[default]
+    Overview,
+    Wifi,
+    Bluetooth,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BarAction {
     TogglePanel(OpenPanel),
@@ -38,6 +46,10 @@ pub enum BarAction {
     SendAiChat,
     ClearAiChat,
     UnloadAi,
+    ApproveBotAction,
+    CancelBotAction,
+    OpenTraySubview(TraySubview),
+    ConnectWifi(String),
     Noop,
     OpenExplorerEntry(String),
     ExplorerBack,
@@ -76,6 +88,10 @@ pub struct BarSnapshot {
     pub ai_busy: bool,
     pub ai_status: String,
     pub ai_chat_messages: Vec<(bool, String)>,
+    pub ai_pending_action: Option<String>,
+    pub wifi_networks: Vec<(String, String, bool)>,
+    pub wifi_location_blocked: bool,
+    pub bt_devices: Vec<String>,
     pub task_health_summary: String,
     pub cpu_history: Vec<f32>,
     pub ram_history: Vec<f32>,
@@ -300,6 +316,7 @@ pub struct BarController {
     pub chat_input: String,
     pub task_sort_mode: u8,
     pub taskmgr_show_startup: bool,
+    pub tray_subview: TraySubview,
     pub explorer_page: usize,
     pub orb_expanded: bool,
     pub force_orb: bool,
@@ -480,6 +497,13 @@ impl BarController {
                 if self.active_panel == Some(OpenPanel::StartHub) {
                     self.search_selected = 0;
                 }
+                if self.active_panel == Some(OpenPanel::QuickSettings) {
+                    self.tray_subview = TraySubview::Overview;
+                }
+                true
+            }
+            BarAction::OpenTraySubview(view) => {
+                self.tray_subview = *view;
                 true
             }
             BarAction::CycleTaskSort => {
@@ -702,7 +726,12 @@ impl BarController {
                     snapshot.system.cpu_total_percent >= 85.0 || ram_pct >= 90.0,
                     Vec::new(),
                 ),
-                BarIslandKind::QuickSettings => (String::new(), String::new(), false, Vec::new()),
+                BarIslandKind::QuickSettings => (
+                    String::new(),
+                    String::new(),
+                    !snapshot.windows.is_empty(),
+                    Vec::new(),
+                ),
                 BarIslandKind::Clock => (
                     snapshot.clock_time.clone(),
                     snapshot.clock_date.clone(),
@@ -1265,96 +1294,206 @@ impl BarController {
                     ),
                 ];
             }
-            OpenPanel::QuickSettings => {
-                let layout_label = match config.bar.layout {
-                    BarLayout::FloatingIslands => "Floating",
-                    BarLayout::FullWidth => "Full Width",
-                    BarLayout::LeftAligned => "Left Aligned",
-                };
-                let theme_label = match config.theme {
-                    ThemeMode::Dark => "Dark",
-                    ThemeMode::Light => "Light",
-                    ThemeMode::HighContrast => "Contrast",
-                };
-                let autostart_mark = if snapshot.autostart_enabled { "✓" } else { "○" };
-                let replace_mark = if snapshot.taskbar_replaced { "✓" } else { "○" };
-                let autohide_mark = if config.bar.auto_hide { "✓" } else { "○" };
-                title = "System Tray & Quick Settings".to_string();
-                subtitle = format!("{} running apps · Wi-Fi · Bluetooth", snapshot.windows.len());
-                row_top_y = spec.rect.y + 66.0;
-                for win in snapshot.windows.iter().take(3) {
-                    row_defs.push((
-                        truncate_label(&win.title, 34),
-                        if win.minimized { "Minimized" } else { "Active" }.to_string(),
-                        self.active_window_id == Some(win.id) && !win.minimized,
-                        false,
-                        0,
-                        BarAction::ActivateWindow(win.id),
-                    ));
+            OpenPanel::QuickSettings => match self.tray_subview {
+                TraySubview::Overview => {
+                    let layout_label = match config.bar.layout {
+                        BarLayout::FloatingIslands => "Floating",
+                        BarLayout::FullWidth => "Full Width",
+                        BarLayout::LeftAligned => "Left Aligned",
+                    };
+                    let theme_label = match config.theme {
+                        ThemeMode::Dark => "Dark",
+                        ThemeMode::Light => "Light",
+                        ThemeMode::HighContrast => "Contrast",
+                    };
+                    let autostart_mark = if snapshot.autostart_enabled { "✓" } else { "○" };
+                    let replace_mark = if snapshot.taskbar_replaced { "✓" } else { "○" };
+                    let autohide_mark = if config.bar.auto_hide { "✓" } else { "○" };
+                    title = "System Tray & Quick Settings".to_string();
+                    subtitle = format!(
+                        "{} running apps · Inline Wi-Fi & Bluetooth flyouts",
+                        snapshot.windows.len()
+                    );
+                    row_top_y = spec.rect.y + 66.0;
+                    for win in snapshot.windows.iter().take(3) {
+                        row_defs.push((
+                            truncate_label(&win.title, 34),
+                            if win.minimized { "Minimized" } else { "Active" }.to_string(),
+                            self.active_window_id == Some(win.id) && !win.minimized,
+                            false,
+                            0,
+                            BarAction::ActivateWindow(win.id),
+                        ));
+                    }
+                    button_defs = vec![
+                        (
+                            "Wi-Fi".to_string(),
+                            "Inline flyout".to_string(),
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::Wifi),
+                        ),
+                        (
+                            "Bluetooth".to_string(),
+                            "Paired list".to_string(),
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::Bluetooth),
+                        ),
+                        (
+                            format!("{autohide_mark} Auto-Hide Orb"),
+                            "Collapse on open app".to_string(),
+                            config.bar.auto_hide,
+                            BarAction::ToggleAutoHide,
+                        ),
+                        (
+                            "Hide to Orb".to_string(),
+                            "Tuck to side now".to_string(),
+                            false,
+                            BarAction::CollapseToOrb,
+                        ),
+                        (
+                            format!("Layout: {layout_label}"),
+                            "Click to cycle".to_string(),
+                            true,
+                            BarAction::CycleBarLayout,
+                        ),
+                        (
+                            format!("Theme: {theme_label}"),
+                            "Click to toggle".to_string(),
+                            config.theme == ThemeMode::Light,
+                            BarAction::ToggleTheme,
+                        ),
+                        (
+                            format!("{autostart_mark} Run with Windows"),
+                            "HKCU Run key".to_string(),
+                            snapshot.autostart_enabled,
+                            BarAction::ToggleAutostart,
+                        ),
+                        (
+                            format!("{replace_mark} Replace Taskbar"),
+                            "Auto-restores on exit".to_string(),
+                            snapshot.taskbar_replaced,
+                            BarAction::ToggleReplaceTaskbar,
+                        ),
+                        (
+                            "File Explorer".to_string(),
+                            "This PC & disks".to_string(),
+                            false,
+                            BarAction::TogglePanel(OpenPanel::ExplorerPanel),
+                        ),
+                        (
+                            "Exit Redemption".to_string(),
+                            "Restores taskbar".to_string(),
+                            false,
+                            BarAction::ExitTryMode,
+                        ),
+                    ];
                 }
-                button_defs = vec![
-                    (
-                        "Wi-Fi".to_string(),
-                        "Network settings".to_string(),
-                        false,
-                        BarAction::OpenSystemSetting("ms-settings:network-wifi".to_string()),
-                    ),
-                    (
-                        "Bluetooth".to_string(),
-                        "Paired devices".to_string(),
-                        false,
-                        BarAction::OpenSystemSetting("ms-settings:bluetooth".to_string()),
-                    ),
-                    (
-                        format!("{autohide_mark} Auto-Hide Orb"),
-                        "Collapse on open app".to_string(),
-                        config.bar.auto_hide,
-                        BarAction::ToggleAutoHide,
-                    ),
-                    (
-                        "Hide to Orb".to_string(),
-                        "Tuck to side now".to_string(),
-                        false,
-                        BarAction::CollapseToOrb,
-                    ),
-                    (
-                        format!("Layout: {layout_label}"),
-                        "Click to cycle".to_string(),
-                        true,
-                        BarAction::CycleBarLayout,
-                    ),
-                    (
-                        format!("Theme: {theme_label}"),
-                        "Click to toggle".to_string(),
-                        config.theme == ThemeMode::Light,
-                        BarAction::ToggleTheme,
-                    ),
-                    (
-                        format!("{autostart_mark} Run with Windows"),
-                        "HKCU Run key".to_string(),
-                        snapshot.autostart_enabled,
-                        BarAction::ToggleAutostart,
-                    ),
-                    (
-                        format!("{replace_mark} Replace Taskbar"),
-                        "Auto-restores on exit".to_string(),
-                        snapshot.taskbar_replaced,
-                        BarAction::ToggleReplaceTaskbar,
-                    ),
-                    (
-                        "File Explorer".to_string(),
-                        "This PC & disks".to_string(),
-                        false,
-                        BarAction::TogglePanel(OpenPanel::ExplorerPanel),
-                    ),
-                    (
-                        "Exit Redemption".to_string(),
-                        "Restores taskbar".to_string(),
-                        false,
-                        BarAction::ExitTryMode,
-                    ),
-                ];
-            }
+                TraySubview::Wifi => {
+                    title = "Wi-Fi Networks".to_string();
+                    subtitle = if snapshot.wifi_location_blocked {
+                        format!(
+                            "{} saved profiles (enable Location for live signal)",
+                            snapshot.wifi_networks.len()
+                        )
+                    } else {
+                        format!("{} available · Click to connect", snapshot.wifi_networks.len())
+                    };
+                    row_top_y = spec.rect.y + 68.0;
+                    if snapshot.wifi_networks.is_empty() {
+                        row_defs.push((
+                            "No Wi-Fi networks or profiles detected.".to_string(),
+                            "Wi-Fi".to_string(),
+                            false,
+                            false,
+                            0,
+                            BarAction::Noop,
+                        ));
+                    } else {
+                        for (ssid, detail, saved_only) in snapshot.wifi_networks.iter().take(7) {
+                            row_defs.push((
+                                truncate_label(ssid, 28),
+                                detail.clone(),
+                                !saved_only,
+                                false,
+                                0,
+                                BarAction::ConnectWifi(ssid.clone()),
+                            ));
+                        }
+                    }
+                    button_defs = vec![
+                        (
+                            "← Back".to_string(),
+                            "System tray".to_string(),
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::Overview),
+                        ),
+                        (
+                            "Location".to_string(),
+                            "Live scan access".to_string(),
+                            snapshot.wifi_location_blocked,
+                            BarAction::OpenSystemSetting("ms-settings:privacy-location".to_string()),
+                        ),
+                        (
+                            "Win Wi-Fi".to_string(),
+                            "Full settings".to_string(),
+                            false,
+                            BarAction::OpenSystemSetting("ms-settings:network-wifi".to_string()),
+                        ),
+                        (
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                }
+                TraySubview::Bluetooth => {
+                    title = "Bluetooth Devices".to_string();
+                    subtitle = format!("{} paired device(s)", snapshot.bt_devices.len());
+                    row_top_y = spec.rect.y + 68.0;
+                    if snapshot.bt_devices.is_empty() {
+                        row_defs.push((
+                            "No paired Bluetooth devices found.".to_string(),
+                            "Paired".to_string(),
+                            false,
+                            false,
+                            0,
+                            BarAction::Noop,
+                        ));
+                    } else {
+                        for dev in snapshot.bt_devices.iter().take(7) {
+                            row_defs.push((
+                                truncate_label(dev, 30),
+                                "Paired".to_string(),
+                                true,
+                                false,
+                                0,
+                                BarAction::OpenSystemSetting("ms-settings:bluetooth".to_string()),
+                            ));
+                        }
+                    }
+                    button_defs = vec![
+                        (
+                            "← Back".to_string(),
+                            "System tray".to_string(),
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::Overview),
+                        ),
+                        (
+                            "Pair / Settings".to_string(),
+                            "Windows BT".to_string(),
+                            false,
+                            BarAction::OpenSystemSetting("ms-settings:bluetooth".to_string()),
+                        ),
+                        (
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                }
+            },
             OpenPanel::WeatherCard => {
                 title = format!("{} · {}", snapshot.weather_city, snapshot.weather_badge);
                 subtitle = snapshot.weather_detail.clone();
@@ -1386,7 +1525,7 @@ impl BarController {
                 row_top_y = spec.rect.y + 106.0;
                 if snapshot.ai_chat_messages.is_empty() {
                     row_defs.push((
-                        "Ask about your PC, Windows tasks, or anything offline.".to_string(),
+                        "Ask Qwen3 to help with Windows, safe files, or settings.".to_string(),
                         "Qwen3".to_string(),
                         false,
                         false,
@@ -1394,7 +1533,7 @@ impl BarController {
                         BarAction::Noop,
                     ));
                     row_defs.push((
-                        "Tip: Rust watches continuously even when Qwen3 is unloaded.".to_string(),
+                        "Locked: photos, videos, secrets & Windows system files.".to_string(),
                         String::new(),
                         false,
                         false,
@@ -1402,42 +1541,90 @@ impl BarController {
                         BarAction::Noop,
                     ));
                 } else {
-                    for (line, badge, is_user) in wrap_chat_lines(&snapshot.ai_chat_messages, 66, 8) {
+                    let max_rows = if snapshot.ai_pending_action.is_some() {
+                        7
+                    } else {
+                        8
+                    };
+                    for (line, badge, is_user) in wrap_chat_lines(&snapshot.ai_chat_messages, 66, max_rows) {
                         row_defs.push((line, badge, is_user, false, 0, BarAction::Noop));
                     }
                 }
-                button_defs = vec![
-                    (
-                        "Send".to_string(),
-                        "Enter".to_string(),
-                        !self.chat_input.trim().is_empty(),
-                        BarAction::SendAiChat,
-                    ),
-                    (
-                        "Explain PC".to_string(),
-                        "Latest alert".to_string(),
+                if let Some(pending) = &snapshot.ai_pending_action {
+                    row_defs.push((
+                        format!("Approve? {pending}"),
+                        "CONFIRM".to_string(),
                         false,
-                        BarAction::ExplainLatestAlert,
-                    ),
-                    (
-                        "Clear".to_string(),
-                        "Reset chat".to_string(),
                         false,
-                        BarAction::ClearAiChat,
-                    ),
-                    (
-                        "Unload AI".to_string(),
-                        "Free VRAM".to_string(),
-                        false,
-                        BarAction::UnloadAi,
-                    ),
-                    (
-                        "Close".to_string(),
-                        "Esc".to_string(),
-                        false,
-                        BarAction::DismissPanels,
-                    ),
-                ];
+                        2,
+                        BarAction::ApproveBotAction,
+                    ));
+                    button_defs = vec![
+                        (
+                            "✓ Approve".to_string(),
+                            "Run action".to_string(),
+                            true,
+                            BarAction::ApproveBotAction,
+                        ),
+                        (
+                            "✕ Cancel".to_string(),
+                            "Reject".to_string(),
+                            false,
+                            BarAction::CancelBotAction,
+                        ),
+                        (
+                            "Clear".to_string(),
+                            "Reset chat".to_string(),
+                            false,
+                            BarAction::ClearAiChat,
+                        ),
+                        (
+                            "Unload AI".to_string(),
+                            "Free VRAM".to_string(),
+                            false,
+                            BarAction::UnloadAi,
+                        ),
+                        (
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                } else {
+                    button_defs = vec![
+                        (
+                            "Send".to_string(),
+                            "Enter".to_string(),
+                            !self.chat_input.trim().is_empty(),
+                            BarAction::SendAiChat,
+                        ),
+                        (
+                            "Explain PC".to_string(),
+                            "Latest alert".to_string(),
+                            false,
+                            BarAction::ExplainLatestAlert,
+                        ),
+                        (
+                            "Clear".to_string(),
+                            "Reset chat".to_string(),
+                            false,
+                            BarAction::ClearAiChat,
+                        ),
+                        (
+                            "Unload AI".to_string(),
+                            "Free VRAM".to_string(),
+                            false,
+                            BarAction::UnloadAi,
+                        ),
+                        (
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                }
             }
             OpenPanel::ClockCalendar => {
                 title = snapshot.clock_time.clone();
@@ -1834,10 +2021,7 @@ mod tests {
         let panel = scene.panel.as_ref().unwrap();
         let btn = &panel.buttons[0];
         let hit_btn = scene.hit_test(btn.spec.rect.center()).expect("button hit");
-        assert_eq!(
-            hit_btn.1,
-            BarAction::OpenSystemSetting("ms-settings:network-wifi".to_string())
-        );
+        assert_eq!(hit_btn.1, BarAction::OpenTraySubview(TraySubview::Wifi));
         let cycle_btn = &panel.buttons[4];
         let hit_cycle = scene.hit_test(cycle_btn.spec.rect.center()).expect("cycle hit");
         assert_eq!(hit_cycle.1, BarAction::CycleBarLayout);
@@ -1989,6 +2173,33 @@ mod tests {
             .hit_test(panel.buttons[0].spec.rect.center())
             .expect("send button hit");
         assert_eq!(send_hit.1, BarAction::SendAiChat);
+    }
+
+    #[test]
+    fn ai_chat_shows_approve_and_cancel_and_wifi_flyout_switches_inline() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.ai_ready = true;
+        snap.ai_pending_action = Some("Create folder Desktop\\Notes".to_string());
+        snap.wifi_networks = vec![("HomeFiber".to_string(), "Signal 85%".to_string(), false)];
+
+        let mut ctrl = BarController::new();
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::AiChat));
+        let scene = ctrl.build_scene(&cfg, &m, &snap);
+        let panel = scene.panel.as_ref().expect("ai panel");
+        assert_eq!(panel.buttons[0].action, BarAction::ApproveBotAction);
+        assert_eq!(panel.buttons[1].action, BarAction::CancelBotAction);
+
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::QuickSettings));
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::OpenTraySubview(TraySubview::Wifi)));
+        let wifi_scene = ctrl.build_scene(&cfg, &m, &snap);
+        let wpanel = wifi_scene.panel.as_ref().expect("wifi flyout");
+        assert_eq!(wpanel.title, "Wi-Fi Networks");
+        assert_eq!(
+            wpanel.rows[0].action,
+            BarAction::ConnectWifi("HomeFiber".to_string())
+        );
     }
 
     #[test]

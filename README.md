@@ -33,8 +33,8 @@
 All previews below are exported directly from Redemption 2.0's real Direct2D/DirectWrite GPU renderer (`Redemption.exe --export-previews`).
 
 <p align="center">
-  <img src="docs/assets/preview-qwen-chat.png" width="94%" alt="Qwen3 Live Chat window opened from the Fire-with-Q mini squircle" /><br />
-  <sub><strong>Fire-with-Q Mini Squircle + Qwen3 Live Chat</strong> — click the glowing flame-with-Q icon beside Start to chat live offline with Qwen3-1.7B over <code>127.0.0.1</code> loopback, explain alerts, clear history, or unload VRAM to 0 MB.</sub>
+  <img src="docs/assets/preview-qwen-chat.png" width="94%" alt="Qwen3 Windows Help Bot with Approve/Cancel guardrails" /><br />
+  <sub><strong>Fire-with-Q Mini Squircle + Guarded Windows Help Bot</strong> — click the flame-with-Q icon beside Start to chat offline with Qwen3-1.7B and approve safe Windows/file actions with 1 click. Photos, videos, AppData, secrets, executables, and system files are permanently locked out in Rust.</sub>
 </p>
 
 <table>
@@ -53,6 +53,11 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
       <img src="docs/assets/preview-tray.png" alt="System Tray and Quick Settings" /><br />
       <sub><strong>System Tray &amp; Quick Settings</strong> — miniature overflow, Wi-Fi &amp; Bluetooth icons, running apps, Dark/Light &amp; Replace Taskbar toggle.</sub>
     </td>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/preview-wifi.png" alt="Inline Wi-Fi Mini Flyout" /><br />
+      <sub><strong>Inline Wi-Fi &amp; Bluetooth Flyouts</strong> — switch cleanly inline inside the tray with spring animations (falls back transparently to saved profiles if Windows Location is off).</sub>
+    </td>
     <td width="50%" align="center">
       <img src="docs/assets/preview-orb.png" alt="44x44 Auto-Collapse Fire-with-X Orb" /><br />
       <sub><strong>Auto-Collapse 44×44 Fire-with-X Orb</strong> — glides to the edge whenever an app is open so immersive work stays unobstructed.</sub>
@@ -66,7 +71,8 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
 
 - **8-Stage Physically Inspired Thick Glass:** Dual-layer SDF shadow, underside thickness bevel lip, 3-stop tint over Windows 11 `HostBackdrop + GaussianBlur(24) + Saturation`, internal ambient occlusion, caustic top sheen, chromatic edge dispersion glint, anti-banding micro-grain, and machined triple-rim specular bevel. Renders offscreen in **~9.3 ms** on hardware DirectComposition.
 - **Auto-Collapsing Fire-with-X Side Orb:** With `auto_hide` enabled, opening apps smoothly clears the bottom strip and reveals a crisp `44 × 44` circular logo orb. Click to expand the 8-island bar anytime.
-- **Fire-with-Q Mini Squircle & Qwen3 Live Chat:** Dedicated `48 × 48` glowing flame-with-**Q** button beside Start opens a multi-turn offline live chat window powered by `Qwen3-1.7B Q4_K_M` (`127.0.0.1:18421`, `--ctx-size 2048`, `/no_think`, `120s` idle auto-unload).
+- **Fire-with-Q Mini Squircle & Guarded Windows Help Bot:** Dedicated `48 × 48` glowing flame-with-**Q** button beside Start opens a multi-turn offline live chat & Windows Help Bot (`Qwen3-1.7B Q4_K_M`, `127.0.0.1:18421`, `--ctx-size 2048`, `/no_think`, `120s` idle auto-unload). Every proposed file/Windows action requires **1-click `✓ Approve / ✕ Cancel`** and is hard-blocked in Rust from touching **photos, videos, AppData, credentials/secrets, executables, raw shells, or Windows system files** (deletes use Recycle Bin only).
+- **Morphic Spring Animations & Inline Wi-Fi/Bluetooth Flyouts:** Switching panels, windows, and inline tray views (`Wi-Fi`, `Bluetooth`, `Overview`) plays GPU-accelerated spring `Scale`, `Offset`, and `Opacity` transitions (respecting `reduced_motion`). Wi-Fi shows live networks when Windows Location is enabled, or saved profiles with 1-click connect when Location is off.
 - **System Tray (`^`, Wi-Fi, Bluetooth):** Clean miniature Direct2D status icons opening live running app controls plus allowlisted `ms-settings:network-wifi` and `ms-settings:bluetooth` actions.
 - **Windows Explorer-Style `::ThisPC`:** Front view starts at live drives (`C:`, `D:`, `E:`, removable drives) with capacity bars, quick folders, and a paginated 4×3 visual tile grid backed by `IFileOperation`.
 - **System Intelligence Center:** Impact scoring (`0..=100`), CPU/RAM spike explanations, sustained memory-leak watch (`≥ 4` strictly climbing samples, `+24 MiB`), HKCU Startup App analyzer with backed-up safe disable, risk tiers (`Safe` / `Caution` / `Protected`), and one-click **Smart Optimize** (`%LOCALAPPDATA%\Temp` stale files > 24h, never auto-kills critical services).

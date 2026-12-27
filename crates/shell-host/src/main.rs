@@ -9,6 +9,7 @@
 //! - Quick Settings includes live checkmarks for **Run with Windows** (HKCU Run key) and **Replace Taskbar**.
 
 mod assistant;
+mod bot;
 
 use assistant::{AssistantPaths, LocalAssistant};
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ use velvet_taskmgr::{
 };
 use velvet_ui_bar::{
     BarAction, BarController, BarLayoutEngine, BarScene, BarSnapshot, OpenPanel, PillState, TileKind,
+    TraySubview,
 };
 use velvet_weather::{
     OfflineMockWeatherProvider, WeatherCache, WeatherProvider, WeatherReport, open_meteo_url,
@@ -534,6 +536,9 @@ struct ShellRuntime {
     last_startup_items: Vec<(String, String, u8, bool)>,
     last_startup_optional_count: usize,
     last_task_health_summary: String,
+    last_wifi_networks: Vec<(String, String, bool)>,
+    last_wifi_location_blocked: bool,
+    last_bt_devices: Vec<String>,
     last_explorer_dir: PathBuf,
     last_explorer_entries: Vec<velvet_core::models::FileEntry>,
     last_drives: Vec<velvet_core::models::DriveInfo>,
@@ -652,6 +657,9 @@ impl ShellRuntime {
             last_startup_items: Vec::new(),
             last_startup_optional_count: 0,
             last_task_health_summary: String::new(),
+            last_wifi_networks: Vec::new(),
+            last_wifi_location_blocked: false,
+            last_bt_devices: Vec::new(),
             last_explorer_dir: PathBuf::from(velvet_explorer::THIS_PC_PATH),
             last_explorer_entries: Vec::new(),
             last_drives: Vec::new(),
@@ -948,6 +956,13 @@ impl ShellRuntime {
                         .collect()
                 })
                 .unwrap_or_default(),
+            ai_pending_action: self
+                .assistant
+                .get()
+                .and_then(|ai| ai.pending_action.as_ref().map(|p| p.summary.clone())),
+            wifi_networks: self.last_wifi_networks.clone(),
+            wifi_location_blocked: self.last_wifi_location_blocked,
+            bt_devices: self.last_bt_devices.clone(),
             task_health_summary: self.last_task_health_summary.clone(),
             cpu_history,
             ram_history,
@@ -985,7 +1000,9 @@ fn route_target(action: &BarAction) -> ModuleId {
         BarAction::ExplainLatestAlert
         | BarAction::SendAiChat
         | BarAction::ClearAiChat
-        | BarAction::UnloadAi => ModuleId::Assistant,
+        | BarAction::UnloadAi
+        | BarAction::ApproveBotAction
+        | BarAction::CancelBotAction => ModuleId::Assistant,
         BarAction::OpenExplorerEntry(_)
         | BarAction::ExplorerBack
         | BarAction::ExplorerUp
@@ -998,6 +1015,8 @@ fn route_target(action: &BarAction) -> ModuleId {
         | BarAction::MinimizeWindow(_)
         | BarAction::ToggleAutostart
         | BarAction::ToggleReplaceTaskbar
+        | BarAction::OpenTraySubview(_)
+        | BarAction::ConnectWifi(_)
         | BarAction::OpenSystemSetting(_) => ModuleId::Platform,
         BarAction::TogglePanel(_)
         | BarAction::CycleBarLayout
@@ -1259,8 +1278,9 @@ fn run_shell_mode(
                         if !prompt.trim().is_empty() {
                             let used_gb = snapshot.system.memory_used_bytes as f64 / 1_073_741_824.0;
                             let total_gb = snapshot.system.memory_total_bytes as f64 / 1_073_741_824.0;
+                            let safe_files = bot::collect_safe_user_context();
                             let ctx = format!(
-                                "CPU {:.0}%, RAM {:.1}/{:.1} GiB, {} processes, watcher: {}",
+                                "CPU {:.0}%, RAM {:.1}/{:.1} GiB, {} processes, watcher: {} | {safe_files}",
                                 snapshot.system.cpu_total_percent,
                                 used_gb,
                                 total_gb,
@@ -1293,6 +1313,65 @@ fn run_shell_mode(
                             ai.unload();
                         }
                         rt.status_message = Some("AI unloaded (watcher active)".to_string());
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::ApproveBotAction => {
+                        let pending = rt.assistant.get_mut().and_then(|ai| ai.pending_action.take());
+                        if let Some(prop) = pending {
+                            let result_msg =
+                                execute_approved_bot_action(prop.action, &mut rt, &mut controller, &mut cfg);
+                            if let Some(ai) = rt.assistant.get_mut() {
+                                ai.chat_history.push(assistant::ChatTurn {
+                                    is_user: false,
+                                    text: result_msg.clone(),
+                                });
+                            }
+                            rt.status_message = Some(result_msg);
+                            snapshot = rt.snapshot(&controller, &cfg, &monitor.id, true, true);
+                            changed = true;
+                        }
+                    }
+                    BarAction::CancelBotAction => {
+                        if let Some(ai) = rt.assistant.get_mut() {
+                            ai.pending_action = None;
+                            ai.chat_history.push(assistant::ChatTurn {
+                                is_user: false,
+                                text: "Action cancelled.".to_string(),
+                            });
+                        }
+                        rt.status_message = Some("Action cancelled".to_string());
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::OpenTraySubview(view) => {
+                        match view {
+                            TraySubview::Wifi => {
+                                let (nets, blocked) = velvet_platform::list_wifi_networks();
+                                rt.last_wifi_networks = nets
+                                    .into_iter()
+                                    .map(|n| (n.ssid, n.detail, n.saved_only))
+                                    .collect();
+                                rt.last_wifi_location_blocked = blocked;
+                            }
+                            TraySubview::Bluetooth => {
+                                rt.last_bt_devices = velvet_platform::list_bluetooth_devices();
+                            }
+                            TraySubview::Overview => {}
+                        }
+                        changed = controller.apply_local_action(&mut cfg, &BarAction::OpenTraySubview(view));
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                    }
+                    BarAction::ConnectWifi(ssid) => {
+                        let known = rt.last_wifi_networks.iter().any(|(s, _, _)| s == &ssid);
+                        if !known {
+                            rt.status_message = Some("Blocked unknown SSID".to_string());
+                        } else {
+                            match velvet_platform::connect_wifi_ssid(&ssid) {
+                                Ok(()) => rt.status_message = Some(format!("Connecting to {ssid}...")),
+                                Err(err) => rt.status_message = Some(format!("Wi-Fi: {err}")),
+                            }
+                        }
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                         changed = true;
                     }
@@ -1419,6 +1498,149 @@ fn run_shell_mode(
     });
 
     res.map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn execute_approved_bot_action(
+    action: bot::BotAction,
+    rt: &mut ShellRuntime,
+    controller: &mut BarController,
+    cfg: &mut Config,
+) -> String {
+    use velvet_core::models::FileOpKind;
+    use velvet_platform::{FileOperationBridge, open_path, open_settings_uri};
+
+    match action {
+        bot::BotAction::OpenSetting { uri, label } => match open_settings_uri(&uri) {
+            Ok(()) => format!("Opened {label}."),
+            Err(e) => format!("Failed to open {label}: {e}"),
+        },
+        bot::BotAction::LaunchApp { query } => {
+            let low = query.to_ascii_lowercase();
+            let builtin = match low.as_str() {
+                "notepad" => Some("notepad.exe"),
+                "calc" | "calculator" => Some("calc.exe"),
+                "mspaint" | "paint" => Some("mspaint.exe"),
+                "snippingtool" | "snip" => Some("SnippingTool.exe"),
+                _ => None,
+            };
+            if let Some(exe) = builtin {
+                return match open_path(std::path::Path::new(exe)) {
+                    Ok(()) => format!("Launched {query}."),
+                    Err(e) => format!("Launch failed: {e}"),
+                };
+            }
+            let matched = rt.search_entries.get().and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|e| e.title.to_ascii_lowercase().contains(&low) && e.id.starts_with("path:"))
+                    .map(|e| e.id.trim_start_matches("path:").to_string())
+            });
+            match matched {
+                Some(path_str) => match open_path(std::path::Path::new(&path_str)) {
+                    Ok(()) => format!("Launched {query}."),
+                    Err(e) => format!("Launch failed: {e}"),
+                },
+                None => format!("App '{query}' not found in Start Menu."),
+            }
+        }
+        bot::BotAction::OpenFolder { path } => {
+            if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), false) {
+                return format!("Blocked: {e}");
+            }
+            match open_path(&path) {
+                Ok(()) => format!("Opened {}.", path.display()),
+                Err(e) => format!("Open failed: {e}"),
+            }
+        }
+        bot::BotAction::CreateFolder { path } => {
+            if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), true) {
+                return format!("Blocked: {e}");
+            }
+            match std::fs::create_dir_all(&path) {
+                Ok(()) => format!("Created folder {}.", path.display()),
+                Err(e) => format!("Create folder failed: {e}"),
+            }
+        }
+        bot::BotAction::CreateTextFile { path, content } => {
+            if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), true) {
+                return format!("Blocked: {e}");
+            }
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match std::fs::write(&path, content.as_bytes()) {
+                Ok(()) => format!("Saved text file {}.", path.display()),
+                Err(e) => format!("Save failed: {e}"),
+            }
+        }
+        bot::BotAction::MoveFile { src, dst } => {
+            if let Err(e) = bot::validate_safe_user_path(&src.display().to_string(), true)
+                .and_then(|_| bot::validate_safe_user_path(&dst.display().to_string(), true))
+            {
+                return format!("Blocked: {e}");
+            }
+            match rt
+                .platform
+                .execute(FileOpKind::Move, std::slice::from_ref(&src), Some(dst.as_path()))
+            {
+                Ok(()) => format!("Moved {} -> {}.", src.display(), dst.display()),
+                Err(e) => format!("Move failed: {e}"),
+            }
+        }
+        bot::BotAction::CopyFile { src, dst } => {
+            if let Err(e) = bot::validate_safe_user_path(&src.display().to_string(), false)
+                .and_then(|_| bot::validate_safe_user_path(&dst.display().to_string(), true))
+            {
+                return format!("Blocked: {e}");
+            }
+            match rt
+                .platform
+                .execute(FileOpKind::Copy, std::slice::from_ref(&src), Some(dst.as_path()))
+            {
+                Ok(()) => format!("Copied {} -> {}.", src.display(), dst.display()),
+                Err(e) => format!("Copy failed: {e}"),
+            }
+        }
+        bot::BotAction::RecycleFile { path } => {
+            if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), true) {
+                return format!("Blocked: {e}");
+            }
+            match rt
+                .platform
+                .execute(FileOpKind::Trash, std::slice::from_ref(&path), None)
+            {
+                Ok(()) => format!("Moved {} to Recycle Bin.", path.display()),
+                Err(e) => format!("Recycle failed: {e}"),
+            }
+        }
+        bot::BotAction::OptimizeTemp => {
+            let (removed, freed) = velvet_platform::optimize_safe_temp();
+            format!(
+                "Optimized temp: {removed} file(s), {:.1} MB freed.",
+                freed as f64 / 1_048_576.0
+            )
+        }
+        bot::BotAction::DisableStartup { name } => match velvet_platform::disable_user_startup_app(&name) {
+            Ok(()) => format!("Disabled startup item '{name}' (backed up)."),
+            Err(e) => format!("Blocked: {e}"),
+        },
+        bot::BotAction::ToggleTheme => {
+            let _ = controller.apply_local_action(cfg, &BarAction::ToggleTheme);
+            save_user_config(cfg);
+            "Toggled Dark / Light theme.".to_string()
+        }
+        bot::BotAction::OpenPanel { panel } => {
+            let target = match panel.as_str() {
+                "taskmgr" => OpenPanel::SystemMonitor,
+                "explorer" => OpenPanel::ExplorerPanel,
+                "weather" => OpenPanel::WeatherCard,
+                _ => OpenPanel::QuickSettings,
+            };
+            controller.active_panel = Some(target);
+            format!("Opened {panel} panel.")
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -1723,26 +1945,37 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
 
     let mut chat_snap = base_snap.clone();
     chat_snap.ai_chat_messages = vec![
-        (true, "Why did browser.exe jump in RAM just now?".to_string()),
         (
-            false,
-            "The Rust watcher caught browser.exe climbing +96 MB across 4 samples. Save your tabs and restart browser.exe safely; critical OS services stay locked."
-                .to_string(),
+            true,
+            "Create a StudyNotes folder on my Desktop and organize docs.".to_string(),
         ),
-        (true, "Can you stay unloaded when I game?".to_string()),
         (
             false,
-            "Yes. I run strictly on demand over 127.0.0.1 and auto-unload after 120s idle (0 MB VRAM), while Rust keeps watching continuously."
+            "I can create Desktop\\StudyNotes safely. Photos, videos, secrets, and system files stay locked."
                 .to_string(),
         ),
     ];
+    chat_snap.ai_pending_action = Some("Create folder Desktop\\StudyNotes".to_string());
     let mut ctrl5 = BarController::new();
     ctrl5.active_window_id = Some(1);
     ctrl5.active_panel = Some(OpenPanel::AiChat);
     render_one("preview-qwen-chat.bgra", &ctrl5, &cfg, &chat_snap)?;
 
+    let mut wifi_snap = base_snap.clone();
+    wifi_snap.wifi_location_blocked = true;
+    wifi_snap.wifi_networks = vec![
+        ("HomeFiber".to_string(), "Saved · Click".to_string(), true),
+        ("Office-5G".to_string(), "Saved · Click".to_string(), true),
+        ("Pixel-Hotspot".to_string(), "Saved · Click".to_string(), true),
+    ];
+    let mut ctrl6 = BarController::new();
+    ctrl6.active_window_id = Some(1);
+    ctrl6.active_panel = Some(OpenPanel::QuickSettings);
+    ctrl6.tray_subview = TraySubview::Wifi;
+    render_one("preview-wifi.bgra", &ctrl6, &cfg, &wifi_snap)?;
+
     println!(
-        "Exported 5 real Direct2D previews ({w}x{h} BGRA) to {}",
+        "Exported 6 real Direct2D previews ({w}x{h} BGRA) to {}",
         out_dir.display()
     );
     Ok(())

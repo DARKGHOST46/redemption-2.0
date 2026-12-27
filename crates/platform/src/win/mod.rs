@@ -10,6 +10,7 @@ pub mod files;
 pub mod http;
 pub mod launcher;
 pub mod monitors;
+pub mod network;
 pub mod telemetry;
 pub mod windows;
 
@@ -20,6 +21,7 @@ pub use coexistence::{
 pub use files::optimize_safe_temp;
 pub use http::{http_get_loopback, http_post_loopback, https_get};
 pub use launcher::{DiscoveredApp, discover_start_menu_apps, open_https_url, open_path, open_settings_uri};
+pub use network::{WifiNetwork, connect_wifi_ssid, list_bluetooth_devices, list_wifi_networks};
 pub use windows::foreground_window_id;
 
 use crate::{

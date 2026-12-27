@@ -398,7 +398,7 @@
       <div class="metric glass"><div class="val">~1.6 MiB</div><div class="lbl">Portable stripped binary</div></div>
       <div class="metric glass"><div class="val">9.3 ms</div><div class="lbl">8-stage Direct2D glass render</div></div>
       <div class="metric glass"><div class="val">10 crates</div><div class="lbl">Isolated Rust workspace</div></div>
-      <div class="metric glass"><div class="val">65 tests</div><div class="lbl">0 clippy warnings</div></div>
+      <div class="metric glass"><div class="val">71 tests</div><div class="lbl">0 clippy warnings</div></div>
       <div class="metric glass"><div class="val">0 MB</div><div class="lbl">Idle AI RAM / VRAM</div></div>
     </div>
 
@@ -407,7 +407,8 @@
       <p class="sub">Actual frames rendered straight from Redemption 2.0's Direct2D + DirectWrite GPU pipeline — no mockups.</p>
       <div class="showcase glass">
         <div class="tabs" role="tablist">
-          <button class="tab-btn active" data-img="assets/preview-qwen-chat.png" data-title="Fire-with-Q Mini Squircle + Qwen3 Live Chat" data-desc="Dedicated 48&times;48 glowing flame-with-Q icon beside Start opens a live multi-turn offline chat window over 127.0.0.1 loopback with Send, Explain PC, Clear, and Unload AI controls.">Qwen3 Live Chat</button>
+          <button class="tab-btn active" data-img="assets/preview-qwen-chat.png" data-title="Guarded Qwen3 Windows Help Bot" data-desc="Dedicated 48&times;48 Fire-with-Q button opens offline multi-turn chat with 1-click Approve / Cancel actions. Hard Rust guardrails permanently lock out photos, videos, AppData, secrets, executables, and Windows system files.">Qwen3 Help Bot</button>
+          <button class="tab-btn" data-img="assets/preview-wifi.png" data-title="Inline Wi-Fi &amp; Bluetooth Flyouts" data-desc="Switches smoothly inline with spring animations instead of jumping away to Windows Settings — live networks when Location is enabled, or saved profiles for 1-click connect when Location is off.">Inline Wi-Fi Flyout</button>
           <button class="tab-btn" data-img="assets/preview-intelligence.png" data-title="System Intelligence Center + Qwen3 AI" data-desc="Live CPU &amp; RAM sparklines, composite Impact scores (S0–S100), sustained memory-leak detection, Startup Audit, Optimize, and on-demand Explain AI.">Intelligence Center</button>
           <button class="tab-btn" data-img="assets/preview-explorer.png" data-title="This PC File Explorer" data-desc="Starts directly at live disks with capacity bars (turning red at &ge;88% used), Quick Folders, and paginated visual file tiles backed by IFileOperation.">This PC Explorer</button>
           <button class="tab-btn" data-img="assets/preview-tray.png" data-title="System Tray &amp; Quick Settings" data-desc="Miniature Direct2D overflow, Wi-Fi &amp; Bluetooth indicators, running app switcher, Dark/Light theme, autostart checkmark, and Replace Taskbar switch.">Tray &amp; Quick Settings</button>
@@ -467,6 +468,7 @@
           <tbody>
             <tr><td><strong>Memory &amp; FFI safety</strong></td><td><code>#![forbid(unsafe_code)]</code> enforced on all 8 upper crates; FFI isolated in <code>platform</code> and <code>glass</code>.</td></tr>
             <tr><td><strong>AV / SmartScreen clean</strong></td><td>No packers/UPX, no DLL injection, no <code>Shell_TrayWnd</code> spoofing, no global keyboard hooks, no SQLite notification scraping.</td></tr>
+            <tr><td><strong>Help Bot guardrails</strong></td><td>No raw shells; photos, videos, <code>AppData</code>, keys/secrets, executables &amp; OS dirs hard-blocked in Rust; every action requires <strong>1-click Approve</strong> and deletes go to Recycle Bin.</td></tr>
             <tr><td><strong>Loopback-only AI</strong></td><td>Dedicated <code>http_post_loopback</code> rejects every host outside <code>127.0.0.1</code>; zero external telemetry.</td></tr>
             <tr><td><strong>Taskbar &amp; process safety</strong></td><td>Critical OS PIDs locked; panic hook + <code>Drop</code> guard always restore the native Windows taskbar on exit.</td></tr>
           </tbody>

@@ -17,12 +17,12 @@ pub mod win;
 
 #[cfg(windows)]
 pub use win::{
-    DiscoveredApp, SingleInstanceGuard, WindowsPlatform, acquire_single_instance, autostart_enabled,
-    disable_user_startup_app, discover_start_menu_apps, ensure_explorer_taskbar_hidden,
-    explorer_taskbar_hidden, foreground_window_id, hide_explorer_taskbar, http_get_loopback,
-    http_post_loopback, https_get, init_process_dpi, list_user_startup_apps, local_clock_strings,
-    open_https_url, open_path, open_settings_uri, optimize_safe_temp, restore_explorer_taskbar,
-    set_autostart,
+    DiscoveredApp, SingleInstanceGuard, WifiNetwork, WindowsPlatform, acquire_single_instance,
+    autostart_enabled, connect_wifi_ssid, disable_user_startup_app, discover_start_menu_apps,
+    ensure_explorer_taskbar_hidden, explorer_taskbar_hidden, foreground_window_id, hide_explorer_taskbar,
+    http_get_loopback, http_post_loopback, https_get, init_process_dpi, list_bluetooth_devices,
+    list_user_startup_apps, list_wifi_networks, local_clock_strings, open_https_url, open_path,
+    open_settings_uri, optimize_safe_temp, restore_explorer_taskbar, set_autostart,
 };
 
 #[cfg(not(windows))]
@@ -64,6 +64,29 @@ pub fn disable_user_startup_app(_name: &str) -> Result<(), PlatformError> {
 #[cfg(not(windows))]
 pub fn optimize_safe_temp() -> (usize, u64) {
     (0, 0)
+}
+
+#[cfg(not(windows))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WifiNetwork {
+    pub ssid: String,
+    pub detail: String,
+    pub saved_only: bool,
+}
+
+#[cfg(not(windows))]
+pub fn list_wifi_networks() -> (Vec<WifiNetwork>, bool) {
+    (Vec::new(), true)
+}
+
+#[cfg(not(windows))]
+pub fn connect_wifi_ssid(_ssid: &str) -> Result<(), PlatformError> {
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn list_bluetooth_devices() -> Vec<String> {
+    Vec::new()
 }
 
 #[derive(Debug, Error)]
