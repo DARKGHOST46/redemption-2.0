@@ -15,6 +15,7 @@ use velvet_core::squircle::{Point, Rect, SquircleSpec};
 pub enum OpenPanel {
     PillHome,
     StartHub,
+    AiChat,
     WeatherCard,
     SystemMonitor,
     ExplorerPanel,
@@ -34,6 +35,10 @@ pub enum BarAction {
     DisableStartupApp(String),
     OptimizeSystemSafe,
     ExplainLatestAlert,
+    SendAiChat,
+    ClearAiChat,
+    UnloadAi,
+    Noop,
     OpenExplorerEntry(String),
     ExplorerBack,
     ExplorerUp,
@@ -68,7 +73,9 @@ pub struct BarSnapshot {
     pub startup_items: Vec<(String, String, u8, bool)>,
     pub startup_optional_count: usize,
     pub ai_ready: bool,
+    pub ai_busy: bool,
     pub ai_status: String,
+    pub ai_chat_messages: Vec<(bool, String)>,
     pub task_health_summary: String,
     pub cpu_history: Vec<f32>,
     pub ram_history: Vec<f32>,
@@ -290,6 +297,7 @@ pub struct BarController {
     pub active_window_id: Option<u64>,
     pub search_query: String,
     pub search_selected: usize,
+    pub chat_input: String,
     pub task_sort_mode: u8,
     pub taskmgr_show_startup: bool,
     pub explorer_page: usize,
@@ -305,7 +313,7 @@ impl BarController {
     }
 
     pub fn wants_keyboard(&self) -> bool {
-        self.active_panel == Some(OpenPanel::StartHub)
+        matches!(self.active_panel, Some(OpenPanel::StartHub | OpenPanel::AiChat))
     }
 
     pub fn on_pointer_move(&mut self, scene: &BarScene, pt: Point) -> bool {
@@ -394,23 +402,41 @@ impl BarController {
     }
 
     pub fn on_char(&mut self, ch: char) -> bool {
-        if !self.wants_keyboard() || ch.is_control() || self.search_query.len() >= 64 {
+        if ch.is_control() {
             return false;
         }
-        self.search_query.push(ch);
-        self.search_selected = 0;
-        true
+        match self.active_panel {
+            Some(OpenPanel::StartHub) => {
+                if self.search_query.len() >= 64 {
+                    return false;
+                }
+                self.search_query.push(ch);
+                self.search_selected = 0;
+                true
+            }
+            Some(OpenPanel::AiChat) => {
+                if self.chat_input.chars().count() >= 160 {
+                    return false;
+                }
+                self.chat_input.push(ch);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn on_backspace(&mut self) -> bool {
-        if !self.wants_keyboard() {
-            return false;
+        match self.active_panel {
+            Some(OpenPanel::StartHub) => {
+                let popped = self.search_query.pop().is_some();
+                if popped {
+                    self.search_selected = 0;
+                }
+                popped
+            }
+            Some(OpenPanel::AiChat) => self.chat_input.pop().is_some(),
+            _ => false,
         }
-        let popped = self.search_query.pop().is_some();
-        if popped {
-            self.search_selected = 0;
-        }
-        popped
     }
 
     pub fn on_arrow(&mut self, down: bool, max_items: usize) -> bool {
@@ -603,6 +629,7 @@ impl BarController {
 
             let (primary_text, secondary_text, accent_dot, chips) = match kind {
                 BarIslandKind::Start => (String::new(), String::new(), false, Vec::new()),
+                BarIslandKind::AiChat => (String::new(), String::new(), snapshot.ai_ready, Vec::new()),
                 BarIslandKind::Apps => {
                     let chips = build_window_chips(
                         spec,
@@ -721,6 +748,7 @@ impl BarController {
         let panel_w = match kind {
             OpenPanel::ExplorerPanel => 760.0_f32,
             OpenPanel::SystemMonitor => 620.0_f32,
+            OpenPanel::AiChat => 580.0_f32,
             OpenPanel::StartHub | OpenPanel::QuickSettings => 432.0_f32,
             _ => 356.0_f32,
         }
@@ -728,7 +756,9 @@ impl BarController {
 
         let panel_h = match kind {
             OpenPanel::ExplorerPanel => 476.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
-            OpenPanel::SystemMonitor => 456.0_f32.min((monitor.work_area.h - 76.0).max(340.0)),
+            OpenPanel::SystemMonitor | OpenPanel::AiChat => {
+                456.0_f32.min((monitor.work_area.h - 76.0).max(340.0))
+            }
             OpenPanel::QuickSettings => 446.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
             OpenPanel::StartHub => 348.0,
             OpenPanel::PillHome => 242.0,
@@ -1343,6 +1373,72 @@ impl BarController {
                     ),
                 ];
             }
+            OpenPanel::AiChat => {
+                title = "Qwen3 Live Chat".to_string();
+                subtitle = if snapshot.ai_busy {
+                    "Qwen3-1.7B thinking locally (127.0.0.1 loopback)…".to_string()
+                } else if snapshot.ai_ready {
+                    "Qwen3-1.7B Q4_K_M · BETA · Offline loopback · Type & press Enter".to_string()
+                } else {
+                    "BETA · AI not installed (Rust watcher still active) · Run setup-ai.ps1".to_string()
+                };
+                search_query = Some(self.chat_input.clone());
+                row_top_y = spec.rect.y + 106.0;
+                if snapshot.ai_chat_messages.is_empty() {
+                    row_defs.push((
+                        "Ask about your PC, Windows tasks, or anything offline.".to_string(),
+                        "Qwen3".to_string(),
+                        false,
+                        false,
+                        0,
+                        BarAction::Noop,
+                    ));
+                    row_defs.push((
+                        "Tip: Rust watches continuously even when Qwen3 is unloaded.".to_string(),
+                        String::new(),
+                        false,
+                        false,
+                        0,
+                        BarAction::Noop,
+                    ));
+                } else {
+                    for (line, badge, is_user) in wrap_chat_lines(&snapshot.ai_chat_messages, 66, 8) {
+                        row_defs.push((line, badge, is_user, false, 0, BarAction::Noop));
+                    }
+                }
+                button_defs = vec![
+                    (
+                        "Send".to_string(),
+                        "Enter".to_string(),
+                        !self.chat_input.trim().is_empty(),
+                        BarAction::SendAiChat,
+                    ),
+                    (
+                        "Explain PC".to_string(),
+                        "Latest alert".to_string(),
+                        false,
+                        BarAction::ExplainLatestAlert,
+                    ),
+                    (
+                        "Clear".to_string(),
+                        "Reset chat".to_string(),
+                        false,
+                        BarAction::ClearAiChat,
+                    ),
+                    (
+                        "Unload AI".to_string(),
+                        "Free VRAM".to_string(),
+                        false,
+                        BarAction::UnloadAi,
+                    ),
+                    (
+                        "Close".to_string(),
+                        "Esc".to_string(),
+                        false,
+                        BarAction::DismissPanels,
+                    ),
+                ];
+            }
             OpenPanel::ClockCalendar => {
                 title = snapshot.clock_time.clone();
                 subtitle = snapshot.clock_date.clone();
@@ -1555,9 +1651,55 @@ fn truncate_label(s: &str, max_chars: usize) -> String {
     format!("{prefix}…")
 }
 
+fn wrap_chat_lines(
+    messages: &[(bool, String)],
+    max_chars: usize,
+    max_rows: usize,
+) -> Vec<(String, String, bool)> {
+    let mut lines = Vec::new();
+    for (is_user, text) in messages {
+        let mut current = String::new();
+        let mut first = true;
+        for word in text.split_whitespace() {
+            let next_len = if current.is_empty() {
+                word.chars().count()
+            } else {
+                current.chars().count() + 1 + word.chars().count()
+            };
+            if next_len > max_chars && !current.is_empty() {
+                let badge = if first {
+                    first = false;
+                    if *is_user { "You" } else { "Qwen3" }
+                } else {
+                    ""
+                };
+                lines.push((std::mem::take(&mut current), badge.to_string(), *is_user));
+            }
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        }
+        if !current.is_empty() {
+            let badge = if first {
+                if *is_user { "You" } else { "Qwen3" }
+            } else {
+                ""
+            };
+            lines.push((current, badge.to_string(), *is_user));
+        }
+    }
+    if lines.len() > max_rows {
+        lines.split_off(lines.len() - max_rows)
+    } else {
+        lines
+    }
+}
+
 fn island_primary_action(kind: BarIslandKind) -> BarAction {
     match kind {
         BarIslandKind::Start => BarAction::TogglePanel(OpenPanel::StartHub),
+        BarIslandKind::AiChat => BarAction::TogglePanel(OpenPanel::AiChat),
         BarIslandKind::Apps => BarAction::DismissPanels,
         BarIslandKind::Pill => BarAction::TogglePanel(OpenPanel::PillHome),
         BarIslandKind::Weather => BarAction::TogglePanel(OpenPanel::WeatherCard),
@@ -1570,6 +1712,7 @@ fn island_primary_action(kind: BarIslandKind) -> BarAction {
 fn panel_for_island(kind: BarIslandKind) -> Option<OpenPanel> {
     match kind {
         BarIslandKind::Start => Some(OpenPanel::StartHub),
+        BarIslandKind::AiChat => Some(OpenPanel::AiChat),
         BarIslandKind::Apps => None,
         BarIslandKind::Pill => Some(OpenPanel::PillHome),
         BarIslandKind::Weather => Some(OpenPanel::WeatherCard),
@@ -1583,6 +1726,7 @@ fn island_for_panel(panel: OpenPanel) -> BarIslandKind {
     match panel {
         OpenPanel::PillHome => BarIslandKind::Pill,
         OpenPanel::StartHub => BarIslandKind::Start,
+        OpenPanel::AiChat => BarIslandKind::AiChat,
         OpenPanel::WeatherCard => BarIslandKind::Weather,
         OpenPanel::SystemMonitor => BarIslandKind::SystemStats,
         OpenPanel::ExplorerPanel => BarIslandKind::Apps,
@@ -1801,12 +1945,50 @@ mod tests {
         assert_eq!(hit.1, BarAction::ExpandFromOrb);
         assert!(ctrl.apply_local_action(&mut cfg, &hit.1));
         let expanded_scene = ctrl.build_scene(&cfg, &m, &snap);
-        assert_eq!(expanded_scene.islands.len(), 7);
+        assert_eq!(expanded_scene.islands.len(), 8);
 
         snap.has_open_app = false;
         ctrl.sync_window_activity(&snap);
         let desktop_scene = ctrl.build_scene(&cfg, &m, &snap);
-        assert_eq!(desktop_scene.islands.len(), 7);
+        assert_eq!(desktop_scene.islands.len(), 8);
+    }
+
+    #[test]
+    fn ai_chat_island_opens_live_chat_panel_and_accepts_typing() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.ai_ready = true;
+        snap.ai_chat_messages = vec![
+            (true, "Hello Qwen3".to_string()),
+            (false, "Hi! I am running locally offline.".to_string()),
+        ];
+
+        let mut ctrl = BarController::new();
+        let bar = ctrl.build_scene(&cfg, &m, &snap);
+        let q_island = bar
+            .islands
+            .iter()
+            .find(|i| i.kind == BarIslandKind::AiChat)
+            .expect("Fire-with-Q island should exist");
+        assert_eq!(q_island.spec.rect.w, 48.0);
+        let hit = bar.hit_test(q_island.spec.rect.center()).expect("ai island hit");
+        assert_eq!(hit.1, BarAction::TogglePanel(OpenPanel::AiChat));
+
+        assert!(ctrl.apply_local_action(&mut cfg, &hit.1));
+        assert!(ctrl.wants_keyboard());
+        for ch in "Check RAM".chars() {
+            assert!(ctrl.on_char(ch));
+        }
+        let chat_scene = ctrl.build_scene(&cfg, &m, &snap);
+        let panel = chat_scene.panel.as_ref().expect("chat panel open");
+        assert_eq!(panel.title, "Qwen3 Live Chat");
+        assert_eq!(panel.search_query.as_deref(), Some("Check RAM"));
+        assert_eq!(panel.buttons.len(), 5);
+        let send_hit = chat_scene
+            .hit_test(panel.buttons[0].spec.rect.center())
+            .expect("send button hit");
+        assert_eq!(send_hit.1, BarAction::SendAiChat);
     }
 
     #[test]

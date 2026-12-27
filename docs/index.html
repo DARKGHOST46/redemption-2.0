@@ -83,7 +83,25 @@
 
     .brand img { width: 34px; height: 34px; display: block; }
 
-    nav { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+    .beta-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #1a1102;
+      text-decoration: none;
+      background: linear-gradient(135deg, #ffe066, #ff8f1f);
+      box-shadow: 0 0 18px rgba(255, 160, 40, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    .beta-btn:hover { transform: translateY(-1px); box-shadow: 0 0 24px rgba(255, 160, 40, 0.56); }
+
+    nav { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
     nav a {
       color: var(--muted);
       text-decoration: none;
@@ -356,6 +374,7 @@
         <a href="#architecture">Architecture</a>
         <a href="#security">Security</a>
         <a href="#install">Install</a>
+        <a class="beta-btn" href="#beta">BETA · v2.0.0</a>
         <a href="https://github.com/DARKGHOST46/redemption-2.0" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </header>
@@ -370,8 +389,8 @@
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/DARKGHOST46/redemption-2.0/releases/tag/v2.0.0">Download v2.0.0</a>
-        <a class="btn btn-ghost" href="https://github.com/DARKGHOST46/redemption-2.0">View Source on GitHub</a>
-        <a class="btn btn-ghost" href="#install">Setup Qwen3 AI</a>
+        <a class="btn btn-ghost" href="#showcase">See Qwen3 Live Chat</a>
+        <a class="btn btn-ghost" href="#beta">BETA Status &amp; Roadmap</a>
       </div>
     </div>
 
@@ -379,7 +398,7 @@
       <div class="metric glass"><div class="val">~1.6 MiB</div><div class="lbl">Portable stripped binary</div></div>
       <div class="metric glass"><div class="val">9.3 ms</div><div class="lbl">8-stage Direct2D glass render</div></div>
       <div class="metric glass"><div class="val">10 crates</div><div class="lbl">Isolated Rust workspace</div></div>
-      <div class="metric glass"><div class="val">64 tests</div><div class="lbl">0 clippy warnings</div></div>
+      <div class="metric glass"><div class="val">65 tests</div><div class="lbl">0 clippy warnings</div></div>
       <div class="metric glass"><div class="val">0 MB</div><div class="lbl">Idle AI RAM / VRAM</div></div>
     </div>
 
@@ -388,16 +407,17 @@
       <p class="sub">Actual frames rendered straight from Redemption 2.0's Direct2D + DirectWrite GPU pipeline — no mockups.</p>
       <div class="showcase glass">
         <div class="tabs" role="tablist">
-          <button class="tab-btn active" data-img="assets/preview-intelligence.png" data-title="System Intelligence Center + Qwen3 AI" data-desc="Live CPU &amp; RAM sparklines, composite Impact scores (S0–S100), sustained memory-leak detection, Startup Audit, Smart Optimize, and on-demand Explain AI.">Intelligence Center + AI</button>
+          <button class="tab-btn active" data-img="assets/preview-qwen-chat.png" data-title="Fire-with-Q Mini Squircle + Qwen3 Live Chat" data-desc="Dedicated 48&times;48 glowing flame-with-Q icon beside Start opens a live multi-turn offline chat window over 127.0.0.1 loopback with Send, Explain PC, Clear, and Unload AI controls.">Qwen3 Live Chat</button>
+          <button class="tab-btn" data-img="assets/preview-intelligence.png" data-title="System Intelligence Center + Qwen3 AI" data-desc="Live CPU &amp; RAM sparklines, composite Impact scores (S0–S100), sustained memory-leak detection, Startup Audit, Optimize, and on-demand Explain AI.">Intelligence Center</button>
           <button class="tab-btn" data-img="assets/preview-explorer.png" data-title="This PC File Explorer" data-desc="Starts directly at live disks with capacity bars (turning red at &ge;88% used), Quick Folders, and paginated visual file tiles backed by IFileOperation.">This PC Explorer</button>
           <button class="tab-btn" data-img="assets/preview-tray.png" data-title="System Tray &amp; Quick Settings" data-desc="Miniature Direct2D overflow, Wi-Fi &amp; Bluetooth indicators, running app switcher, Dark/Light theme, autostart checkmark, and Replace Taskbar switch.">Tray &amp; Quick Settings</button>
           <button class="tab-btn" data-img="assets/preview-orb.png" data-title="44&times;44 Auto-Collapse Fire-with-X Orb" data-desc="Clears the bottom bar completely whenever an app is open and glides to a sleek circular Fire-with-X trigger on the right edge.">44&times;44 Side Orb</button>
         </div>
         <div class="frame">
-          <img id="showcase-img" src="assets/preview-intelligence.png" alt="Redemption 2.0 UI preview" />
+          <img id="showcase-img" src="assets/preview-qwen-chat.png" alt="Redemption 2.0 Qwen3 Live Chat UI preview" />
           <div class="caption">
-            <strong id="showcase-title">System Intelligence Center + Qwen3 AI</strong> —
-            <span id="showcase-desc">Live CPU &amp; RAM sparklines, composite Impact scores (S0–S100), sustained memory-leak detection, Startup Audit, Smart Optimize, and on-demand Explain AI.</span>
+            <strong id="showcase-title">Fire-with-Q Mini Squircle + Qwen3 Live Chat</strong> —
+            <span id="showcase-desc">Dedicated 48&times;48 glowing flame-with-Q icon beside Start opens a live multi-turn offline chat window over 127.0.0.1 loopback with Send, Explain PC, Clear, and Unload AI controls.</span>
           </div>
         </div>
       </div>
@@ -451,6 +471,18 @@
             <tr><td><strong>Taskbar &amp; process safety</strong></td><td>Critical OS PIDs locked; panic hook + <code>Drop</code> guard always restore the native Windows taskbar on exit.</td></tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <section id="beta">
+      <div class="glass" style="padding: 24px; border-left: 3px solid var(--gold);">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
+          <span class="beta-btn">BETA</span>
+          <h2 style="margin:0;font-size:1.35rem;">Active Beta — More Coming</h2>
+        </div>
+        <p style="margin:0;color:var(--muted);font-size:0.94rem;">
+          Redemption 2.0 is a working beta release, not the final product. Next milestones queued in the roadmap: live DXGI/PDH GPU, disk, and network collectors, per-app resource budgets, stutter correlation timelines, workspace-aware task switching, and Authenticode release signing.
+        </p>
       </div>
     </section>
 

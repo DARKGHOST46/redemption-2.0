@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT, ID2D1DeviceContext, ID2D1Factory1,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT, ID2D1DeviceContext, ID2D1Factory1,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -443,7 +443,7 @@ fn fill_diag_x(
     }
 }
 
-fn draw_fire_x_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
+fn draw_fire_flame_base(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
     // Outer stylized flame silhouette (~21px tall x 15.5px wide).
     if let Ok(flame_geo) = unsafe { factory.CreatePathGeometry() }
         && let Ok(sink) = (unsafe { flame_geo.Open() })
@@ -550,7 +550,10 @@ fn draw_fire_x_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, c
             }
         }
     }
+}
 
+fn draw_fire_x_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
+    draw_fire_flame_base(dc, factory, cx, cy);
     // Crisp dark ember halo + luminous white X in the middle of the flame.
     fill_diag_x(
         dc,
@@ -572,6 +575,33 @@ fn draw_fire_x_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, c
     );
 }
 
+fn draw_fire_q_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
+    draw_fire_flame_base(dc, factory, cx, cy);
+    let q_ellipse = D2D1_ELLIPSE {
+        point: vec2(cx - 0.3, cy + 1.5),
+        radiusX: 3.5,
+        radiusY: 3.7,
+    };
+    let tail_start = vec2(cx + 1.2, cy + 3.0);
+    let tail_end = vec2(cx + 4.3, cy + 5.9);
+    // Dark ember contrast halo for legibility over bright flame core.
+    if let Ok(halo) = unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.14, 0.03, 0.03, 0.90)), None) }
+    {
+        unsafe {
+            dc.DrawEllipse(&q_ellipse, &halo, 2.6, None);
+            dc.DrawLine(tail_start, tail_end, &halo, 2.7, None);
+        }
+    }
+    // Luminous white Q ring + tail.
+    if let Ok(white) = unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(1.0, 0.99, 0.96, 0.99)), None) }
+    {
+        unsafe {
+            dc.DrawEllipse(&q_ellipse, &white, 1.45, None);
+            dc.DrawLine(tail_start, tail_end, &white, 1.55, None);
+        }
+    }
+}
+
 /// Renders minimal geometric icons using Direct2D vector primitives (no external font glyphs).
 pub fn draw_glyph(
     dc: &ID2D1DeviceContext,
@@ -586,6 +616,9 @@ pub fn draw_glyph(
         GlassGlyph::None => {}
         GlassGlyph::StartLogo => {
             draw_fire_x_logo(dc, factory, cx, cy);
+        }
+        GlassGlyph::QwenFire => {
+            draw_fire_q_logo(dc, factory, cx, cy);
         }
         GlassGlyph::Weather => {
             let sun = Rect::new(cx - 5.5, cy - 6.5, 9.0, 9.0);
@@ -922,7 +955,11 @@ pub fn paint_panel_content(
         fill_solid_rect(dc, box_rect, 11.0, palette.fg_primary.with_alpha(0.08));
         stroke_solid_rect(dc, box_rect, 11.0, 1.1, palette.accent.with_alpha(0.75));
         let display = if query.is_empty() {
-            "Type app name or math (e.g. 12*5)…"
+            if panel.title.contains("Qwen") {
+                "Ask Qwen3 anything (Enter to send)…"
+            } else {
+                "Type app name or math (e.g. 12*5)…"
+            }
         } else {
             query.as_str()
         };
@@ -1121,22 +1158,31 @@ pub fn paint_panel_content(
         if let Some((bcol, bw)) = border {
             stroke_solid_rect(dc, rr.inset(0.4, 0.4), (radius - 0.4).max(0.0), bw, bcol);
         }
+        let title_w = if row.badge.is_empty() {
+            (rr.w - 20.0).max(20.0)
+        } else if row.badge.len() <= 6 {
+            (rr.w - 76.0).max(20.0)
+        } else {
+            (rr.w * 0.58 - 12.0).max(20.0)
+        };
         text.draw_text(
             dc,
             &text.body,
             &row.title,
-            Rect::new(rr.x + 10.0, rr.y, (rr.w * 0.58 - 12.0).max(20.0), rr.h),
+            Rect::new(rr.x + 10.0, rr.y, title_w, rr.h),
             title_color,
             TextAlign::Left,
         );
-        text.draw_text(
-            dc,
-            &text.mono,
-            &row.badge,
-            Rect::new(rr.x + rr.w * 0.54, rr.y, (rr.w * 0.46 - 10.0).max(20.0), rr.h),
-            badge_color,
-            TextAlign::Right,
-        );
+        if !row.badge.is_empty() {
+            text.draw_text(
+                dc,
+                &text.mono,
+                &row.badge,
+                Rect::new(rr.x + rr.w * 0.54, rr.y, (rr.w * 0.46 - 10.0).max(20.0), rr.h),
+                badge_color,
+                TextAlign::Right,
+            );
+        }
     }
 
     // Visual drive cards and icon grid tiles (Windows Explorer-style This PC & folder grid).

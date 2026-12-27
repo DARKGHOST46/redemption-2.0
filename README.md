@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <img alt="Beta" src="https://img.shields.io/badge/Status-BETA-ffb020" />
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-Edition%202024-orange?logo=rust" />
   <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11%20x64-0078D4?logo=windows" />
   <img alt="Unsafe Guard" src="https://img.shields.io/badge/Upper%20Crates-forbid(unsafe__code)-2ea043" />
@@ -23,11 +24,18 @@
   <img alt="License" src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-blue" />
 </p>
 
+> **BETA Notice:** Redemption 2.0 is actively evolving. Core liquid-glass shell, deterministic Rust watcher, persistent alert journal, and offline Qwen3-1.7B Live Chat work today; live DXGI/PDH GPU, disk, and network collectors plus deeper workflow polish are in progress.
+
 ---
 
 ## Visual UI Gallery
 
 All previews below are exported directly from Redemption 2.0's real Direct2D/DirectWrite GPU renderer (`Redemption.exe --export-previews`).
+
+<p align="center">
+  <img src="docs/assets/preview-qwen-chat.png" width="94%" alt="Qwen3 Live Chat window opened from the Fire-with-Q mini squircle" /><br />
+  <sub><strong>Fire-with-Q Mini Squircle + Qwen3 Live Chat</strong> — click the glowing flame-with-Q icon beside Start to chat live offline with Qwen3-1.7B over <code>127.0.0.1</code> loopback, explain alerts, clear history, or unload VRAM to 0 MB.</sub>
+</p>
 
 <table>
   <tr>
@@ -57,7 +65,8 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
 ## Key Features
 
 - **8-Stage Physically Inspired Thick Glass:** Dual-layer SDF shadow, underside thickness bevel lip, 3-stop tint over Windows 11 `HostBackdrop + GaussianBlur(24) + Saturation`, internal ambient occlusion, caustic top sheen, chromatic edge dispersion glint, anti-banding micro-grain, and machined triple-rim specular bevel. Renders offscreen in **~9.3 ms** on hardware DirectComposition.
-- **Auto-Collapsing Fire-with-X Side Orb:** With `auto_hide` enabled, opening apps smoothly clears the bottom strip and reveals a crisp `44 × 44` circular logo orb. Click to expand the 7-island bar anytime.
+- **Auto-Collapsing Fire-with-X Side Orb:** With `auto_hide` enabled, opening apps smoothly clears the bottom strip and reveals a crisp `44 × 44` circular logo orb. Click to expand the 8-island bar anytime.
+- **Fire-with-Q Mini Squircle & Qwen3 Live Chat:** Dedicated `48 × 48` glowing flame-with-**Q** button beside Start opens a multi-turn offline live chat window powered by `Qwen3-1.7B Q4_K_M` (`127.0.0.1:18421`, `--ctx-size 2048`, `/no_think`, `120s` idle auto-unload).
 - **System Tray (`^`, Wi-Fi, Bluetooth):** Clean miniature Direct2D status icons opening live running app controls plus allowlisted `ms-settings:network-wifi` and `ms-settings:bluetooth` actions.
 - **Windows Explorer-Style `::ThisPC`:** Front view starts at live drives (`C:`, `D:`, `E:`, removable drives) with capacity bars, quick folders, and a paginated 4×3 visual tile grid backed by `IFileOperation`.
 - **System Intelligence Center:** Impact scoring (`0..=100`), CPU/RAM spike explanations, sustained memory-leak watch (`≥ 4` strictly climbing samples, `+24 MiB`), HKCU Startup App analyzer with backed-up safe disable, risk tiers (`Safe` / `Caution` / `Protected`), and one-click **Smart Optimize** (`%LOCALAPPDATA%\Temp` stale files > 24h, never auto-kills critical services).
@@ -115,6 +124,7 @@ cargo build --release -p velvet-shell-host --bin Redemption
 | --- | --- |
 | *(none)* / `--replace` | Replace Windows taskbar with Redemption 2.0 (auto-restores on exit/panic) |
 | `--try [--duration secs]` | Safe side-by-side mode beside Windows taskbar |
+| `--chat` | Launch with Qwen3 Live Chat window open |
 | `--taskmgr` / `--explorer` / `--search` / `--weather` | Open directly to that squircle panel |
 | `--ai-status` | Verify installed `Qwen3-1.7B-Q4_K_M.gguf` + `llama-server.exe` status & pinned SHA-256 |
 | `--probe` | Inspect monitors, windows, drives, DPAPI, backdrop mode, and Direct2D render time |

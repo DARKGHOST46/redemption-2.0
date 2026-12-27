@@ -47,6 +47,7 @@ Redemption [option] [arg]
   (no args) / --replace    Replace Windows taskbar with Redemption 2.0 squircle bar (auto-restores on exit/panic)
   --try [--duration secs]  Safe side-by-side mode beside Windows taskbar
   --search                 Launch with Search & Start panel open
+  --chat                   Launch with Qwen3 Live Chat window open
   --taskmgr                Launch with live Task Manager panel open (with RAM/CPU & path anomaly alerts)
   --explorer               Launch with File Explorer panel open
   --weather                Launch with Weather panel open
@@ -123,10 +124,11 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        "--try" | "--replace" | "--search" | "--taskmgr" | "--explorer" | "--weather" => {
+        "--try" | "--replace" | "--search" | "--chat" | "--taskmgr" | "--explorer" | "--weather" => {
             let replace_on_start = flag == "--replace";
             let initial_panel = match flag {
                 "--search" => Some(OpenPanel::StartHub),
+                "--chat" => Some(OpenPanel::AiChat),
                 "--taskmgr" => Some(OpenPanel::SystemMonitor),
                 "--explorer" => Some(OpenPanel::ExplorerPanel),
                 "--weather" => Some(OpenPanel::WeatherCard),
@@ -171,6 +173,7 @@ fn save_user_config(cfg: &Config) {
 fn glyph_for_island(kind: BarIslandKind) -> GlassGlyph {
     match kind {
         BarIslandKind::Start => GlassGlyph::StartLogo,
+        BarIslandKind::AiChat => GlassGlyph::QwenFire,
         BarIslandKind::Apps => GlassGlyph::None,
         BarIslandKind::Pill => GlassGlyph::Pulse,
         BarIslandKind::Weather => GlassGlyph::Weather,
@@ -304,11 +307,11 @@ fn self_check() -> Result<(), String> {
     let monitor = monitors.first().ok_or("no monitor returned by platform")?;
 
     let islands = BarLayoutEngine::compute_islands(&cfg, monitor, &PillState::default());
-    if islands.len() != 7 {
-        return Err(format!("expected 7 bar islands, got {}", islands.len()));
+    if islands.len() != 8 {
+        return Err(format!("expected 8 bar islands, got {}", islands.len()));
     }
 
-    let pill_spec = islands[2].1;
+    let pill_spec = islands[3].1;
     let path_cmds = pill_spec.to_path();
     let shadow = render_squircle_shadow_rgba(
         SquircleSpec::new(Rect::new(0.0, 0.0, 48.0, 32.0), 14.0, 0.65),
@@ -929,10 +932,21 @@ impl ShellRuntime {
             startup_items: self.last_startup_items.clone(),
             startup_optional_count: self.last_startup_optional_count,
             ai_ready: self.assistant.get().is_some_and(LocalAssistant::is_ready),
+            ai_busy: self.assistant.get().is_some_and(|ai| ai.busy),
             ai_status: self
                 .assistant
                 .get()
                 .and_then(|ai| ai.last_explanation.clone())
+                .unwrap_or_default(),
+            ai_chat_messages: self
+                .assistant
+                .get()
+                .map(|ai| {
+                    ai.chat_history
+                        .iter()
+                        .map(|t| (t.is_user, t.text.clone()))
+                        .collect()
+                })
                 .unwrap_or_default(),
             task_health_summary: self.last_task_health_summary.clone(),
             cpu_history,
@@ -968,7 +982,10 @@ fn route_target(action: &BarAction) -> ModuleId {
         | BarAction::ToggleTaskMgrView
         | BarAction::DisableStartupApp(_)
         | BarAction::OptimizeSystemSafe => ModuleId::TaskManager,
-        BarAction::ExplainLatestAlert => ModuleId::Assistant,
+        BarAction::ExplainLatestAlert
+        | BarAction::SendAiChat
+        | BarAction::ClearAiChat
+        | BarAction::UnloadAi => ModuleId::Assistant,
         BarAction::OpenExplorerEntry(_)
         | BarAction::ExplorerBack
         | BarAction::ExplorerUp
@@ -992,6 +1009,7 @@ fn route_target(action: &BarAction) -> ModuleId {
         | BarAction::TogglePauseTimer
         | BarAction::ClearFocusTimer
         | BarAction::DismissPanels
+        | BarAction::Noop
         | BarAction::ExitTryMode => ModuleId::Host,
     }
 }
@@ -1095,23 +1113,27 @@ fn run_shell_mode(
             }
             OverlayEvent::Char(ch) => {
                 if controller.on_char(ch) {
-                    rt.drain_discovered_apps();
-                    snapshot.search_results = rt
-                        .search_entries
-                        .get()
-                        .map(|entries| rank_entries(&controller.search_query, entries, 5))
-                        .unwrap_or_default();
+                    if controller.active_panel == Some(OpenPanel::StartHub) {
+                        rt.drain_discovered_apps();
+                        snapshot.search_results = rt
+                            .search_entries
+                            .get()
+                            .map(|entries| rank_entries(&controller.search_query, entries, 5))
+                            .unwrap_or_default();
+                    }
                     changed = true;
                 }
             }
             OverlayEvent::Backspace => {
                 if controller.on_backspace() {
-                    rt.drain_discovered_apps();
-                    snapshot.search_results = rt
-                        .search_entries
-                        .get()
-                        .map(|entries| rank_entries(&controller.search_query, entries, 5))
-                        .unwrap_or_default();
+                    if controller.active_panel == Some(OpenPanel::StartHub) {
+                        rt.drain_discovered_apps();
+                        snapshot.search_results = rt
+                            .search_entries
+                            .get()
+                            .map(|entries| rank_entries(&controller.search_query, entries, 5))
+                            .unwrap_or_default();
+                    }
                     changed = true;
                 }
             }
@@ -1120,7 +1142,11 @@ fn run_shell_mode(
                 changed = controller.on_arrow(down, snapshot.search_results.len());
             }
             OverlayEvent::Enter => {
-                if controller.wants_keyboard()
+                if controller.active_panel == Some(OpenPanel::AiChat) {
+                    if !controller.chat_input.trim().is_empty() {
+                        pending_action = Some(BarAction::SendAiChat);
+                    }
+                } else if controller.wants_keyboard()
                     && let Some(item) = snapshot.search_results.get(controller.search_selected)
                 {
                     pending_action = Some(BarAction::LaunchSearchItem(item.id.clone()));
@@ -1169,8 +1195,7 @@ fn run_shell_mode(
                     }
                     BarAction::LaunchSearchItem(id) => {
                         if id == "redemption:ai" {
-                            controller.active_panel = Some(OpenPanel::SystemMonitor);
-                            trigger_ai_explain(&mut rt);
+                            controller.active_panel = Some(OpenPanel::AiChat);
                         } else if id == "redemption:taskmgr" {
                             controller.active_panel = Some(OpenPanel::SystemMonitor);
                         } else if id == "redemption:explorer" {
@@ -1229,6 +1254,49 @@ fn run_shell_mode(
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                         changed = true;
                     }
+                    BarAction::SendAiChat => {
+                        let prompt = std::mem::take(&mut controller.chat_input);
+                        if !prompt.trim().is_empty() {
+                            let used_gb = snapshot.system.memory_used_bytes as f64 / 1_073_741_824.0;
+                            let total_gb = snapshot.system.memory_total_bytes as f64 / 1_073_741_824.0;
+                            let ctx = format!(
+                                "CPU {:.0}%, RAM {:.1}/{:.1} GiB, {} processes, watcher: {}",
+                                snapshot.system.cpu_total_percent,
+                                used_gb,
+                                total_gb,
+                                snapshot.process_count,
+                                snapshot.task_health_summary
+                            );
+                            if let Some(ai) = rt.assistant.get_mut() {
+                                if let Err(err) = ai.request_chat(prompt, ctx) {
+                                    rt.status_message = Some(format!("AI off: {err}"));
+                                } else {
+                                    rt.status_message = Some("Qwen3 replying...".to_string());
+                                }
+                            } else {
+                                rt.status_message = Some("AI isolated (watcher active)".to_string());
+                            }
+                            snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                            changed = true;
+                        }
+                    }
+                    BarAction::ClearAiChat => {
+                        if let Some(ai) = rt.assistant.get_mut() {
+                            ai.clear_chat();
+                        }
+                        rt.status_message = Some("Chat cleared".to_string());
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::UnloadAi => {
+                        if let Some(ai) = rt.assistant.get_mut() {
+                            ai.unload();
+                        }
+                        rt.status_message = Some("AI unloaded (watcher active)".to_string());
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::Noop => {}
                     BarAction::OpenExplorerEntry(path_str) => {
                         let path = PathBuf::from(&path_str);
                         if velvet_explorer::is_this_pc(&path) || path.is_dir() {
@@ -1653,8 +1721,28 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
     let ctrl4 = BarController::new();
     render_one("preview-orb.bgra", &ctrl4, &orb_cfg, &base_snap)?;
 
+    let mut chat_snap = base_snap.clone();
+    chat_snap.ai_chat_messages = vec![
+        (true, "Why did browser.exe jump in RAM just now?".to_string()),
+        (
+            false,
+            "The Rust watcher caught browser.exe climbing +96 MB across 4 samples. Save your tabs and restart browser.exe safely; critical OS services stay locked."
+                .to_string(),
+        ),
+        (true, "Can you stay unloaded when I game?".to_string()),
+        (
+            false,
+            "Yes. I run strictly on demand over 127.0.0.1 and auto-unload after 120s idle (0 MB VRAM), while Rust keeps watching continuously."
+                .to_string(),
+        ),
+    ];
+    let mut ctrl5 = BarController::new();
+    ctrl5.active_window_id = Some(1);
+    ctrl5.active_panel = Some(OpenPanel::AiChat);
+    render_one("preview-qwen-chat.bgra", &ctrl5, &cfg, &chat_snap)?;
+
     println!(
-        "Exported 4 real Direct2D previews ({w}x{h} BGRA) to {}",
+        "Exported 5 real Direct2D previews ({w}x{h} BGRA) to {}",
         out_dir.display()
     );
     Ok(())

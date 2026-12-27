@@ -28,6 +28,7 @@ pub struct WindowSummary {
 #[serde(rename_all = "snake_case")]
 pub enum BarIslandKind {
     Start,
+    AiChat,
     Apps,
     Pill,
     Weather,

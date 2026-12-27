@@ -72,12 +72,21 @@ pub enum AssistantReply {
     Unavailable(String),
 }
 
+pub const MAX_CHAT_TURNS: usize = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatTurn {
+    pub is_user: bool,
+    pub text: String,
+}
+
 pub struct LocalAssistant {
     paths: AssistantPaths,
     port: u16,
     child: Option<Child>,
     pending_rx: Option<mpsc::Receiver<AssistantReply>>,
     last_used: Option<Instant>,
+    pub chat_history: Vec<ChatTurn>,
     pub last_explanation: Option<String>,
     pub busy: bool,
 }
@@ -90,8 +99,21 @@ impl LocalAssistant {
             child: None,
             pending_rx: None,
             last_used: None,
+            chat_history: Vec::new(),
             last_explanation: None,
             busy: false,
+        }
+    }
+
+    pub fn clear_chat(&mut self) {
+        self.chat_history.clear();
+    }
+
+    fn push_turn(&mut self, is_user: bool, text: String) {
+        self.chat_history.push(ChatTurn { is_user, text });
+        if self.chat_history.len() > MAX_CHAT_TURNS {
+            let overflow = self.chat_history.len() - MAX_CHAT_TURNS;
+            self.chat_history.drain(..overflow);
         }
     }
 
@@ -133,7 +155,10 @@ impl LocalAssistant {
             Ok(AssistantReply::Ready(text)) => {
                 self.pending_rx = None;
                 self.busy = false;
-                let msg = format!("AI: {text}");
+                self.last_used = Some(Instant::now());
+                self.push_turn(false, text.clone());
+                let short: String = text.chars().take(115).collect();
+                let msg = format!("AI: {short}");
                 self.last_explanation = Some(msg.clone());
                 Some(msg)
             }
@@ -141,6 +166,7 @@ impl LocalAssistant {
                 self.pending_rx = None;
                 self.busy = false;
                 let msg = format!("AI off: {reason}");
+                self.push_turn(false, msg.clone());
                 self.last_explanation = Some(msg.clone());
                 Some(msg)
             }
@@ -162,6 +188,10 @@ impl LocalAssistant {
         if !self.paths.is_installed() {
             return Err("Model/runtime not found (watcher still active)".to_string());
         }
+        self.push_turn(
+            true,
+            format!("Explain alert: {} ({})", alert.process_name, alert.badge),
+        );
         self.ensure_server_started()?;
 
         let port = self.port;
@@ -182,6 +212,58 @@ impl LocalAssistant {
                 let _ = tx.send(reply);
             });
         Ok(())
+    }
+
+    /// Sends a live multi-turn chat message to the isolated local Qwen3 loopback server.
+    #[cfg(windows)]
+    pub fn request_chat(&mut self, user_msg: String, system_context: String) -> Result<(), String> {
+        let trimmed = user_msg.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("empty message".to_string());
+        }
+        if self.busy {
+            return Err("AI already replying".to_string());
+        }
+        if !self.paths.is_installed() {
+            let err = "Model/runtime not found (watcher still active)".to_string();
+            self.push_turn(false, err.clone());
+            return Err(err);
+        }
+        self.push_turn(true, trimmed);
+        self.ensure_server_started()?;
+
+        let history_slice: Vec<ChatTurn> = self
+            .chat_history
+            .iter()
+            .rev()
+            .take(6)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let port = self.port;
+        let (tx, rx) = mpsc::channel();
+        self.pending_rx = Some(rx);
+        self.last_used = Some(Instant::now());
+        self.busy = true;
+
+        let _ = std::thread::Builder::new()
+            .name("redemption-assistant".to_string())
+            .spawn(move || {
+                let res = wait_and_chat_loopback(port, &history_slice, &system_context);
+                let reply = match res {
+                    Ok(text) => AssistantReply::Ready(text),
+                    Err(err) => AssistantReply::Unavailable(err),
+                };
+                let _ = tx.send(reply);
+            });
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    pub fn request_chat(&mut self, _user_msg: String, _system_context: String) -> Result<(), String> {
+        Err("Local loopback assistant requires Windows".to_string())
     }
 
     #[cfg(not(windows))]
@@ -205,7 +287,7 @@ impl LocalAssistant {
             .arg("--model")
             .arg(&self.paths.model_path)
             .arg("--ctx-size")
-            .arg("1024")
+            .arg("2048")
             .arg("--n-gpu-layers")
             .arg("99")
             .arg("--no-webui")
@@ -229,17 +311,22 @@ impl Drop for LocalAssistant {
 }
 
 #[cfg(windows)]
-fn wait_and_query_loopback(port: u16, alert: &AlertEntry) -> Result<String, String> {
+fn wait_for_health(port: u16) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if velvet_platform::http_get_loopback(port, "/health", 4096).is_ok() {
-            break;
+            return Ok(());
         }
         if Instant::now() >= deadline {
             return Err("server startup timed out".to_string());
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+#[cfg(windows)]
+fn wait_and_query_loopback(port: u16, alert: &AlertEntry) -> Result<String, String> {
+    wait_for_health(port)?;
 
     let prompt = format!(
         "Alert detected by Rust watcher:\nProcess: {}\nSeverity: {}\nTag: {}\nReason: {}\n\nReply in 1-2 short plain sentences explaining what likely happened and 1 safe action. /no_think",
@@ -264,6 +351,42 @@ fn wait_and_query_loopback(port: u16, alert: &AlertEntry) -> Result<String, Stri
     parse_chat_completion_text(&resp_bytes)
 }
 
+#[cfg(windows)]
+fn wait_and_chat_loopback(port: u16, history: &[ChatTurn], system_context: &str) -> Result<String, String> {
+    wait_for_health(port)?;
+
+    let mut messages = Vec::with_capacity(history.len() + 1);
+    messages.push(serde_json::json!({
+        "role": "system",
+        "content": format!(
+            "You are Redemption 2.0's local Qwen3 assistant running offline on loopback. Keep replies concise (1-3 plain sentences, no markdown). Never advise killing critical OS processes (csrss, lsass, winlogon, services, dwm). Current read-only snapshot: {system_context}"
+        )
+    }));
+    for (idx, turn) in history.iter().enumerate() {
+        let is_last = idx + 1 == history.len();
+        let content = if turn.is_user && is_last {
+            format!("{} /no_think", turn.text)
+        } else {
+            turn.text.clone()
+        };
+        messages.push(serde_json::json!({
+            "role": if turn.is_user { "user" } else { "assistant" },
+            "content": content
+        }));
+    }
+    let payload = serde_json::json!({
+        "model": "qwen3-1.7b",
+        "messages": messages,
+        "temperature": 0.35,
+        "max_tokens": 180,
+        "chat_template_kwargs": { "enable_thinking": false }
+    });
+    let body = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    let resp_bytes = velvet_platform::http_post_loopback(port, "/v1/chat/completions", &body, 64 * 1024)
+        .map_err(|e| e.to_string())?;
+    parse_chat_completion_text(&resp_bytes)
+}
+
 pub fn parse_chat_completion_text(bytes: &[u8]) -> Result<String, String> {
     let val: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| format!("invalid JSON response: {e}"))?;
@@ -279,7 +402,7 @@ pub fn parse_chat_completion_text(bytes: &[u8]) -> Result<String, String> {
     if single_line.is_empty() {
         return Err("empty explanation".to_string());
     }
-    Ok(single_line.chars().take(120).collect())
+    Ok(single_line.chars().take(360).collect())
 }
 
 #[cfg(test)]

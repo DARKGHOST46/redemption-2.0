@@ -9,6 +9,7 @@ pub enum GlassGlyph {
     #[default]
     None,
     StartLogo,
+    QwenFire,
     Weather,
     Sliders,
     Pulse,
