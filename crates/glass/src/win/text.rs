@@ -1,0 +1,1284 @@
+//! DirectWrite typography, crisp Direct2D vector glyphs, and card/panel content painting.
+
+use crate::scene::{GlassCardView, GlassGlyph, GlassPanelView, GlassTileKind};
+use crate::win::d2d_path::{
+    build_squircle_geometry, gradient_brush_stops, paint_squircle_layer, vec2, vertical_gradient_brush,
+};
+use crate::{GlassBoxLayer, GlassError};
+use velvet_core::color::{GlassPalette, Rgba, ThemeMode};
+use velvet_core::squircle::Rect;
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
+    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT, ID2D1DeviceContext, ID2D1Factory1,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
+    IDWriteTextFormat,
+};
+use windows_core::{HSTRING, w};
+
+fn d2d_color(c: Rgba) -> D2D1_COLOR_F {
+    let c = c.clamped();
+    D2D1_COLOR_F {
+        r: c.r,
+        g: c.g,
+        b: c.b,
+        a: c.a,
+    }
+}
+
+fn d2d_rect(r: Rect) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.x,
+        top: r.y,
+        right: r.right(),
+        bottom: r.bottom(),
+    }
+}
+
+fn rounded_rect(r: Rect, radius: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: d2d_rect(r),
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
+/// Cached DirectWrite text formats shared by all islands and panels.
+pub struct TextEngine {
+    pub title: IDWriteTextFormat,
+    pub body: IDWriteTextFormat,
+    pub body_medium: IDWriteTextFormat,
+    pub caption: IDWriteTextFormat,
+    pub mono: IDWriteTextFormat,
+}
+
+impl TextEngine {
+    pub fn new() -> Result<Self, GlassError> {
+        let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
+            .map_err(|e| GlassError::BackendUnavailable(format!("DWriteCreateFactory: {e}")))?;
+
+        let make = |family: &HSTRING, weight, size: f32| -> Result<IDWriteTextFormat, GlassError> {
+            let fmt = unsafe {
+                factory.CreateTextFormat(
+                    family,
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!("en-US"),
+                )
+            }
+            .map_err(|e| GlassError::BackendUnavailable(format!("CreateTextFormat: {e}")))?;
+            unsafe {
+                let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
+                let _ = fmt.SetTrimming(&trimming, None);
+            }
+            Ok(fmt)
+        };
+
+        let ui = HSTRING::from("Segoe UI Variable");
+        let mono = HSTRING::from("Cascadia Mono");
+        Ok(Self {
+            title: make(&ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, 15.5)?,
+            body: make(&ui, DWRITE_FONT_WEIGHT_REGULAR, 12.5)?,
+            body_medium: make(&ui, DWRITE_FONT_WEIGHT_MEDIUM, 12.5)?,
+            caption: make(&ui, DWRITE_FONT_WEIGHT_REGULAR, 10.5)?,
+            mono: make(&mono, DWRITE_FONT_WEIGHT_MEDIUM, 11.5)?,
+        })
+    }
+
+    pub fn draw_text(
+        &self,
+        dc: &ID2D1DeviceContext,
+        format: &IDWriteTextFormat,
+        text: &str,
+        rect: Rect,
+        color: Rgba,
+        align: TextAlign,
+    ) {
+        if text.is_empty() || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let brush = match unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) } {
+            Ok(b) => b,
+            Err(_) => return,
+        };
+        let dw_align = match align {
+            TextAlign::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+            TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+            TextAlign::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+        };
+        unsafe {
+            let _ = format.SetTextAlignment(dw_align);
+            let utf16: Vec<u16> = text.encode_utf16().collect();
+            dc.DrawText(
+                &utf16,
+                format,
+                &d2d_rect(rect),
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+fn fill_solid_rect(dc: &ID2D1DeviceContext, rect: Rect, radius: f32, color: Rgba) {
+    if let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) } {
+        unsafe {
+            dc.FillRoundedRectangle(&rounded_rect(rect, radius), &brush);
+        }
+    }
+}
+
+fn stroke_solid_rect(dc: &ID2D1DeviceContext, rect: Rect, radius: f32, width: f32, color: Rgba) {
+    if let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) } {
+        unsafe {
+            dc.DrawRoundedRectangle(&rounded_rect(rect, radius), &brush, width, None);
+        }
+    }
+}
+
+fn fill_triangle(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    p0: (f32, f32),
+    p1: (f32, f32),
+    p2: (f32, f32),
+    color: Rgba,
+) {
+    if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+        && let Ok(sink) = unsafe { geo.Open() }
+    {
+        unsafe {
+            sink.BeginFigure(vec2(p0.0, p0.1), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(vec2(p1.0, p1.1));
+            sink.AddLine(vec2(p2.0, p2.1));
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        if unsafe { sink.Close() }.is_ok()
+            && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) }
+        {
+            unsafe {
+                dc.FillGeometry(&geo, &brush, None);
+            }
+        }
+    }
+}
+
+fn draw_tile_icon(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    text: &TextEngine,
+    kind: GlassTileKind,
+    rect: Rect,
+    ext_badge: &str,
+    palette: &GlassPalette,
+) {
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    match kind {
+        GlassTileKind::DriveFixed | GlassTileKind::DriveRemovable | GlassTileKind::DriveNetwork => {
+            let (led, top_col, bot_col) = match kind {
+                GlassTileKind::DriveRemovable => (
+                    Rgba::new(0.28, 0.90, 0.62, 0.98),
+                    Rgba::new(0.32, 0.37, 0.48, 0.95),
+                    Rgba::new(0.16, 0.19, 0.26, 0.95),
+                ),
+                GlassTileKind::DriveNetwork => (
+                    Rgba::new(0.66, 0.54, 1.0, 0.98),
+                    Rgba::new(0.28, 0.34, 0.48, 0.95),
+                    Rgba::new(0.14, 0.18, 0.28, 0.95),
+                ),
+                _ => (
+                    Rgba::new(0.21, 0.61, 1.0, 0.98),
+                    Rgba::new(0.42, 0.46, 0.54, 0.96),
+                    Rgba::new(0.20, 0.23, 0.30, 0.96),
+                ),
+            };
+            let body = Rect::new(cx - 22.0, cy - 13.0, 44.0, 26.0);
+            if let Ok(brush) = vertical_gradient_brush(dc, body, top_col, bot_col)
+                && let Ok(geo) = build_squircle_geometry(
+                    factory,
+                    velvet_core::squircle::SquircleSpec::new(body, 6.0, 0.65),
+                )
+            {
+                unsafe {
+                    dc.FillGeometry(&geo, &brush, None);
+                }
+            }
+            stroke_solid_rect(dc, body, 6.0, 1.0, Rgba::new(1.0, 1.0, 1.0, 0.42));
+            // Metallic top platter bevel line & recessed front bay.
+            fill_solid_rect(
+                dc,
+                Rect::new(body.x + 5.0, body.y + 4.0, body.w - 10.0, 3.0),
+                1.5,
+                Rgba::new(1.0, 1.0, 1.0, 0.24),
+            );
+            fill_solid_rect(
+                dc,
+                Rect::new(body.x + 3.0, body.bottom() - 9.0, body.w - 6.0, 6.0),
+                2.5,
+                Rgba::new(0.06, 0.08, 0.12, 0.85),
+            );
+            // Status LED.
+            fill_solid_rect(
+                dc,
+                Rect::new(body.right() - 10.0, body.bottom() - 7.5, 4.0, 3.0),
+                1.5,
+                led,
+            );
+            if !ext_badge.is_empty() {
+                text.draw_text(
+                    dc,
+                    &text.caption,
+                    ext_badge,
+                    Rect::new(body.x + 5.0, body.y + 7.0, 26.0, 12.0),
+                    Rgba::new(0.98, 0.99, 1.0, 0.96),
+                    TextAlign::Left,
+                );
+            }
+        }
+        GlassTileKind::Folder => {
+            // Iconic Windows 11 golden-amber layered folder.
+            let back = Rect::new(cx - 20.0, cy - 13.0, 40.0, 28.0);
+            fill_solid_rect(
+                dc,
+                Rect::new(back.x, back.y - 3.0, 17.0, 9.0),
+                3.0,
+                Rgba::new(0.89, 0.62, 0.14, 1.0),
+            );
+            fill_solid_rect(dc, back, 5.0, Rgba::new(0.93, 0.67, 0.16, 1.0));
+            let front = Rect::new(cx - 20.0, cy - 7.0, 40.0, 22.0);
+            if let Ok(brush) = vertical_gradient_brush(
+                dc,
+                front,
+                Rgba::new(1.0, 0.86, 0.36, 1.0),
+                Rgba::new(0.95, 0.68, 0.14, 1.0),
+            ) && let Ok(geo) = build_squircle_geometry(
+                factory,
+                velvet_core::squircle::SquircleSpec::new(front, 5.0, 0.65),
+            ) {
+                unsafe {
+                    dc.FillGeometry(&geo, &brush, None);
+                }
+            }
+            fill_solid_rect(
+                dc,
+                Rect::new(front.x + 3.0, front.y + 2.0, front.w - 6.0, 2.5),
+                1.2,
+                Rgba::new(1.0, 0.98, 0.82, 0.55),
+            );
+        }
+        GlassTileKind::Image => {
+            let frame = Rect::new(cx - 19.0, cy - 14.0, 38.0, 28.0);
+            fill_solid_rect(dc, frame, 6.0, Rgba::new(0.14, 0.62, 0.92, 0.96));
+            stroke_solid_rect(dc, frame, 6.0, 1.0, Rgba::new(1.0, 1.0, 1.0, 0.45));
+            fill_solid_rect(
+                dc,
+                Rect::new(frame.x + 6.0, frame.y + 5.0, 7.0, 7.0),
+                3.5,
+                Rgba::new(1.0, 0.90, 0.46, 0.96),
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (frame.x + 4.0, frame.bottom() - 4.0),
+                (frame.x + 17.0, frame.y + 10.0),
+                (frame.x + 28.0, frame.bottom() - 4.0),
+                Rgba::new(0.12, 0.34, 0.56, 0.92),
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (frame.x + 16.0, frame.bottom() - 4.0),
+                (frame.x + 26.0, frame.y + 13.0),
+                (frame.right() - 4.0, frame.bottom() - 4.0),
+                Rgba::new(0.86, 0.96, 1.0, 0.88),
+            );
+        }
+        GlassTileKind::Video => {
+            let frame = Rect::new(cx - 19.0, cy - 14.0, 38.0, 28.0);
+            fill_solid_rect(dc, frame, 6.0, Rgba::new(0.60, 0.30, 0.92, 0.95));
+            stroke_solid_rect(dc, frame, 6.0, 1.0, Rgba::new(1.0, 1.0, 1.0, 0.40));
+            fill_triangle(
+                dc,
+                factory,
+                (cx - 5.0, cy - 7.0),
+                (cx + 8.0, cy),
+                (cx - 5.0, cy + 7.0),
+                Rgba::new(1.0, 1.0, 1.0, 0.96),
+            );
+        }
+        GlassTileKind::Audio => {
+            let frame = Rect::new(cx - 18.0, cy - 14.0, 36.0, 28.0);
+            fill_solid_rect(dc, frame, 6.0, Rgba::new(0.12, 0.68, 0.54, 0.92));
+            let bars = [8.0_f32, 16.0, 12.0, 18.0];
+            for (i, h) in bars.into_iter().enumerate() {
+                fill_solid_rect(
+                    dc,
+                    Rect::new(cx - 11.0 + i as f32 * 6.5, cy - h * 0.5, 3.6, h),
+                    1.8,
+                    Rgba::new(0.92, 1.0, 0.96, 0.96),
+                );
+            }
+        }
+        GlassTileKind::Archive => {
+            let box_r = Rect::new(cx - 17.0, cy - 14.0, 34.0, 28.0);
+            fill_solid_rect(dc, box_r, 5.0, Rgba::new(0.76, 0.48, 0.22, 0.96));
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - 2.5, box_r.y, 5.0, box_r.h),
+                1.0,
+                Rgba::new(1.0, 0.88, 0.62, 0.92),
+            );
+            stroke_solid_rect(dc, box_r, 5.0, 1.0, Rgba::new(1.0, 1.0, 1.0, 0.34));
+        }
+        GlassTileKind::App => {
+            let win_r = Rect::new(cx - 18.0, cy - 14.0, 36.0, 28.0);
+            fill_solid_rect(dc, win_r, 6.0, Rgba::new(0.18, 0.46, 0.94, 0.95));
+            fill_solid_rect(
+                dc,
+                Rect::new(win_r.x + 2.0, win_r.y + 2.0, win_r.w - 4.0, 7.0),
+                3.0,
+                Rgba::new(1.0, 1.0, 1.0, 0.28),
+            );
+            fill_solid_rect(
+                dc,
+                Rect::new(win_r.x + 5.0, win_r.y + 4.0, 3.5, 3.5),
+                1.7,
+                Rgba::new(1.0, 1.0, 1.0, 0.95),
+            );
+            stroke_solid_rect(dc, win_r, 6.0, 1.0, Rgba::new(1.0, 1.0, 1.0, 0.38));
+        }
+        GlassTileKind::Document => {
+            let doc = Rect::new(cx - 14.0, cy - 17.0, 28.0, 34.0);
+            fill_solid_rect(dc, doc, 5.0, Rgba::new(0.95, 0.97, 1.0, 0.94));
+            fill_solid_rect(
+                dc,
+                Rect::new(doc.x + 5.0, doc.y + 7.0, 18.0, 2.2),
+                1.1,
+                Rgba::new(0.28, 0.34, 0.44, 0.45),
+            );
+            fill_solid_rect(
+                dc,
+                Rect::new(doc.x + 5.0, doc.y + 12.0, 13.0, 2.2),
+                1.1,
+                Rgba::new(0.28, 0.34, 0.44, 0.35),
+            );
+            if !ext_badge.is_empty() {
+                let pill = Rect::new(cx - 12.0, doc.bottom() - 13.0, 24.0, 10.5);
+                fill_solid_rect(dc, pill, 3.0, palette.accent.with_alpha(0.95));
+                text.draw_text(
+                    dc,
+                    &text.caption,
+                    ext_badge,
+                    pill,
+                    Rgba::new(1.0, 1.0, 1.0, 0.98),
+                    TextAlign::Center,
+                );
+            }
+        }
+    }
+}
+
+fn fill_diag_x(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    xc: f32,
+    yc: f32,
+    arm: f32,
+    half_w: f32,
+    color: Rgba,
+) {
+    let d = half_w * std::f32::consts::FRAC_1_SQRT_2;
+    let Ok(geo) = (unsafe { factory.CreatePathGeometry() }) else {
+        return;
+    };
+    let Ok(sink) = (unsafe { geo.Open() }) else {
+        return;
+    };
+    unsafe {
+        // Bar 1: top-left to bottom-right.
+        sink.BeginFigure(vec2(xc - arm + d, yc - arm - d), D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLine(vec2(xc + arm + d, yc + arm - d));
+        sink.AddLine(vec2(xc + arm - d, yc + arm + d));
+        sink.AddLine(vec2(xc - arm - d, yc - arm + d));
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        // Bar 2: top-right to bottom-left.
+        sink.BeginFigure(vec2(xc + arm + d, yc - arm + d), D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLine(vec2(xc - arm + d, yc + arm + d));
+        sink.AddLine(vec2(xc - arm - d, yc + arm - d));
+        sink.AddLine(vec2(xc + arm - d, yc - arm - d));
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+    }
+    if unsafe { sink.Close() }.is_ok()
+        && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) }
+    {
+        unsafe {
+            dc.FillGeometry(&geo, &brush, None);
+        }
+    }
+}
+
+fn draw_fire_x_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
+    // Outer stylized flame silhouette (~21px tall x 15.5px wide).
+    if let Ok(flame_geo) = unsafe { factory.CreatePathGeometry() }
+        && let Ok(sink) = (unsafe { flame_geo.Open() })
+    {
+        unsafe {
+            sink.BeginFigure(vec2(cx + 0.6, cy - 10.5), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx + 3.8, cy - 5.6),
+                point2: vec2(cx + 7.9, cy - 2.4),
+                point3: vec2(cx + 7.6, cy + 2.0),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx + 7.3, cy + 7.0),
+                point2: vec2(cx + 4.2, cy + 10.2),
+                point3: vec2(cx, cy + 10.2),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx - 4.2, cy + 10.2),
+                point2: vec2(cx - 7.9, cy + 6.8),
+                point3: vec2(cx - 7.6, cy + 2.0),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx - 7.4, cy - 1.6),
+                point2: vec2(cx - 6.0, cy - 3.8),
+                point3: vec2(cx - 4.6, cy - 5.0),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx - 3.8, cy - 3.4),
+                point2: vec2(cx - 3.1, cy - 2.5),
+                point3: vec2(cx - 2.3, cy - 2.3),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx - 0.8, cy - 5.5),
+                point2: vec2(cx - 0.3, cy - 8.6),
+                point3: vec2(cx + 0.6, cy - 10.5),
+            });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        if unsafe { sink.Close() }.is_ok()
+            && let Ok(brush) = gradient_brush_stops(
+                dc,
+                vec2(cx, cy - 10.5),
+                vec2(cx, cy + 10.2),
+                &[
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: d2d_color(Rgba::new(1.0, 0.94, 0.48, 1.0)),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.48,
+                        color: d2d_color(Rgba::new(1.0, 0.49, 0.11, 1.0)),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: d2d_color(Rgba::new(0.88, 0.15, 0.18, 1.0)),
+                    },
+                ],
+            )
+        {
+            unsafe {
+                dc.FillGeometry(&flame_geo, &brush, None);
+            }
+        }
+    }
+
+    // Inner bright gold core teardrop glow.
+    if let Ok(core_geo) = unsafe { factory.CreatePathGeometry() }
+        && let Ok(sink) = (unsafe { core_geo.Open() })
+    {
+        unsafe {
+            sink.BeginFigure(vec2(cx + 0.2, cy - 3.2), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx + 2.2, cy - 0.6),
+                point2: vec2(cx + 4.3, cy + 1.2),
+                point3: vec2(cx + 4.2, cy + 3.8),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx + 4.1, cy + 6.4),
+                point2: vec2(cx + 2.3, cy + 8.0),
+                point3: vec2(cx, cy + 8.0),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx - 2.3, cy + 8.0),
+                point2: vec2(cx - 4.3, cy + 6.4),
+                point3: vec2(cx - 4.2, cy + 3.8),
+            });
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: vec2(cx - 4.1, cy + 1.2),
+                point2: vec2(cx - 1.8, cy - 0.6),
+                point3: vec2(cx + 0.2, cy - 3.2),
+            });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        if unsafe { sink.Close() }.is_ok()
+            && let Ok(brush) = vertical_gradient_brush(
+                dc,
+                Rect::new(cx - 4.2, cy - 3.2, 8.4, 11.2),
+                Rgba::new(1.0, 0.97, 0.74, 0.78),
+                Rgba::new(1.0, 0.62, 0.16, 0.28),
+            )
+        {
+            unsafe {
+                dc.FillGeometry(&core_geo, &brush, None);
+            }
+        }
+    }
+
+    // Crisp dark ember halo + luminous white X in the middle of the flame.
+    fill_diag_x(
+        dc,
+        factory,
+        cx,
+        cy + 2.0,
+        4.0,
+        1.65,
+        Rgba::new(0.14, 0.03, 0.03, 0.88),
+    );
+    fill_diag_x(
+        dc,
+        factory,
+        cx,
+        cy + 2.0,
+        3.8,
+        1.05,
+        Rgba::new(1.0, 0.99, 0.96, 0.99),
+    );
+}
+
+/// Renders minimal geometric icons using Direct2D vector primitives (no external font glyphs).
+pub fn draw_glyph(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    glyph: GlassGlyph,
+    rect: Rect,
+    palette: &GlassPalette,
+) {
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    match glyph {
+        GlassGlyph::None => {}
+        GlassGlyph::StartLogo => {
+            draw_fire_x_logo(dc, factory, cx, cy);
+        }
+        GlassGlyph::Weather => {
+            let sun = Rect::new(cx - 5.5, cy - 6.5, 9.0, 9.0);
+            fill_solid_rect(dc, sun, 4.5, Rgba::new(1.0, 0.78, 0.28, 0.95));
+            let cloud = Rect::new(cx - 7.5, cy - 1.0, 14.0, 7.5);
+            fill_solid_rect(dc, cloud, 3.7, palette.fg_primary.with_alpha(0.92));
+        }
+        GlassGlyph::Sliders => {
+            if rect.w >= 56.0 {
+                // Miniature system tray cluster: ^ (running apps overflow), Wi-Fi, Bluetooth.
+                let chevron_x = rect.x + 22.0;
+                if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { geo.Open() }
+                {
+                    unsafe {
+                        sink.BeginFigure(vec2(chevron_x - 4.0, cy + 2.0), D2D1_FIGURE_BEGIN_HOLLOW);
+                        sink.AddLine(vec2(chevron_x, cy - 2.5));
+                        sink.AddLine(vec2(chevron_x + 4.0, cy + 2.0));
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    if unsafe { sink.Close() }.is_ok()
+                        && let Ok(br) =
+                            unsafe { dc.CreateSolidColorBrush(&d2d_color(palette.fg_secondary), None) }
+                    {
+                        unsafe {
+                            dc.DrawGeometry(&geo, &br, 1.7, None);
+                        }
+                    }
+                }
+
+                // Miniature Wi-Fi fan icon.
+                let wx = rect.center().x;
+                let wy = cy + 4.5;
+                fill_solid_rect(
+                    dc,
+                    Rect::new(wx - 1.6, wy - 1.6, 3.2, 3.2),
+                    1.6,
+                    palette.fg_primary,
+                );
+                for (r, alpha) in [(5.5_f32, 0.90_f32), (9.5_f32, 0.72_f32)] {
+                    if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                        && let Ok(sink) = unsafe { geo.Open() }
+                    {
+                        unsafe {
+                            let sx = wx - r * 0.72;
+                            let sy = wy - r * 0.68;
+                            let ex = wx + r * 0.72;
+                            let ey = wy - r * 0.68;
+                            sink.BeginFigure(vec2(sx, sy), D2D1_FIGURE_BEGIN_HOLLOW);
+                            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                                point1: vec2(wx - r * 0.28, wy - r * 1.15),
+                                point2: vec2(wx + r * 0.28, wy - r * 1.15),
+                                point3: vec2(ex, ey),
+                            });
+                            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                        }
+                        if unsafe { sink.Close() }.is_ok()
+                            && let Ok(br) = unsafe {
+                                dc.CreateSolidColorBrush(
+                                    &d2d_color(palette.fg_primary.with_alpha(alpha)),
+                                    None,
+                                )
+                            }
+                        {
+                            unsafe {
+                                dc.DrawGeometry(&geo, &br, 1.6, None);
+                            }
+                        }
+                    }
+                }
+
+                // Miniature Bluetooth rune icon.
+                let bx = rect.right() - 24.0;
+                if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { geo.Open() }
+                {
+                    unsafe {
+                        sink.BeginFigure(vec2(bx - 3.5, cy - 3.2), D2D1_FIGURE_BEGIN_HOLLOW);
+                        sink.AddLine(vec2(bx + 3.5, cy + 3.2));
+                        sink.AddLine(vec2(bx, cy + 6.4));
+                        sink.AddLine(vec2(bx, cy - 6.4));
+                        sink.AddLine(vec2(bx + 3.5, cy - 3.2));
+                        sink.AddLine(vec2(bx - 3.5, cy + 3.2));
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    if unsafe { sink.Close() }.is_ok()
+                        && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(palette.accent), None) }
+                    {
+                        unsafe {
+                            dc.DrawGeometry(&geo, &br, 1.5, None);
+                        }
+                    }
+                }
+            } else {
+                let track = palette.fg_secondary.with_alpha(0.65);
+                fill_solid_rect(dc, Rect::new(cx - 7.0, cy - 4.0, 14.0, 2.0), 1.0, track);
+                fill_solid_rect(dc, Rect::new(cx - 7.0, cy + 2.0, 14.0, 2.0), 1.0, track);
+                fill_solid_rect(dc, Rect::new(cx - 3.5, cy - 6.0, 6.0, 6.0), 3.0, palette.accent);
+                fill_solid_rect(dc, Rect::new(cx + 0.5, cy, 6.0, 6.0), 3.0, palette.fg_primary);
+            }
+        }
+        GlassGlyph::Pulse => {
+            let heights = [6.0_f32, 13.0, 9.0];
+            let start_x = cx - 6.5;
+            for (i, h) in heights.into_iter().enumerate() {
+                fill_solid_rect(
+                    dc,
+                    Rect::new(start_x + i as f32 * 5.0, cy - h * 0.5, 3.0, h),
+                    1.5,
+                    if i == 1 {
+                        palette.accent
+                    } else {
+                        palette.fg_primary
+                    },
+                );
+            }
+        }
+        GlassGlyph::Clock => {
+            let ring = Rect::new(cx - 6.5, cy - 6.5, 13.0, 13.0);
+            stroke_solid_rect(dc, ring, 6.5, 1.5, palette.fg_secondary);
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - 0.8, cy - 4.5, 1.6, 5.0),
+                0.8,
+                palette.fg_primary,
+            );
+            fill_solid_rect(dc, Rect::new(cx - 0.5, cy - 0.5, 4.0, 1.6), 0.8, palette.accent);
+        }
+    }
+}
+
+/// Paints a single bar island card with squircle chrome, hover sheen, chips, glyph, and DirectWrite text.
+pub fn paint_card_content(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    text: &TextEngine,
+    card: &GlassCardView,
+    palette: &GlassPalette,
+) -> Result<(), GlassError> {
+    let mut layer = GlassBoxLayer::new(card.spec, *palette);
+    layer.elevation = if card.hovered || card.active { 14.0 } else { 9.0 };
+    paint_squircle_layer(dc, factory, &layer)?;
+
+    // Subtle interactive highlight or active border tint.
+    if card.hovered || card.active || card.pressed {
+        let overlay = if card.pressed {
+            palette.fg_primary.with_alpha(0.14)
+        } else if card.active {
+            palette.accent.with_alpha(0.20)
+        } else {
+            palette.fg_primary.with_alpha(0.08)
+        };
+        if let Ok(geo) = build_squircle_geometry(factory, card.spec)
+            && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(overlay), None) }
+        {
+            unsafe {
+                dc.FillGeometry(&geo, &brush, None);
+            }
+        }
+        if card.active {
+            let rim = card.spec.rect.inset(0.75, 0.75);
+            stroke_solid_rect(
+                dc,
+                rim,
+                (card.spec.clamped_radius() - 0.75).max(0.0),
+                1.4,
+                palette.accent.with_alpha(0.72),
+            );
+        }
+    }
+
+    let r = card.spec.rect;
+    if !card.chips.is_empty() {
+        for chip in &card.chips {
+            let bg = if chip.hovered {
+                palette.fg_primary.with_alpha(0.16)
+            } else if chip.active {
+                palette.accent.with_alpha(0.28)
+            } else {
+                palette.fg_primary.with_alpha(0.07)
+            };
+            fill_solid_rect(dc, chip.rect, chip.radius, bg);
+            if chip.active {
+                stroke_solid_rect(dc, chip.rect, chip.radius, 1.0, palette.accent.with_alpha(0.78));
+                let dot = Rect::new(chip.rect.center().x - 7.0, chip.rect.bottom() - 3.5, 14.0, 2.2);
+                fill_solid_rect(dc, dot, 1.1, palette.accent);
+            } else if palette.mode != ThemeMode::HighContrast {
+                stroke_solid_rect(
+                    dc,
+                    chip.rect.inset(0.5, 0.5),
+                    (chip.radius - 0.5).max(0.0),
+                    0.8,
+                    palette.rim_top.with_alpha(0.22),
+                );
+            }
+            let txt_rect = chip.rect.inset(6.0, 0.0);
+            text.draw_text(
+                dc,
+                &text.body_medium,
+                &chip.label,
+                txt_rect,
+                palette.fg_primary,
+                TextAlign::Center,
+            );
+        }
+        return Ok(());
+    }
+
+    if card.primary.is_empty() && card.glyph != GlassGlyph::None {
+        draw_glyph(dc, factory, card.glyph, r, palette);
+        return Ok(());
+    }
+
+    let mut content_x = r.x + 12.0;
+    if card.glyph != GlassGlyph::None {
+        draw_glyph(
+            dc,
+            factory,
+            card.glyph,
+            Rect::new(r.x + 10.0, r.y, 20.0, r.h),
+            palette,
+        );
+        content_x = r.x + 34.0;
+    }
+
+    if card.accent_dot {
+        let dot_r = Rect::new(r.right() - 16.0, r.center().y - 3.5, 7.0, 7.0);
+        fill_solid_rect(dc, dot_r, 3.5, palette.accent);
+    }
+
+    let right_pad = if card.accent_dot { 22.0 } else { 10.0 };
+    let text_w = (r.right() - right_pad - content_x).max(8.0);
+    if card.secondary.is_empty() {
+        let fmt = if matches!(card.glyph, GlassGlyph::None) && card.primary.contains("CPU") {
+            &text.mono
+        } else {
+            &text.body_medium
+        };
+        let align = if card.glyph == GlassGlyph::None {
+            TextAlign::Center
+        } else {
+            TextAlign::Left
+        };
+        text.draw_text(
+            dc,
+            fmt,
+            &card.primary,
+            Rect::new(content_x, r.y, text_w, r.h),
+            palette.fg_primary,
+            align,
+        );
+    } else {
+        let align = if card.glyph == GlassGlyph::None {
+            TextAlign::Center
+        } else {
+            TextAlign::Left
+        };
+        let top_rect = Rect::new(content_x, r.y + 6.0, text_w, r.h * 0.45);
+        let bot_rect = Rect::new(content_x, r.y + r.h * 0.47, text_w, r.h * 0.40);
+        let top_fmt = if card.glyph == GlassGlyph::None {
+            &text.mono
+        } else {
+            &text.body_medium
+        };
+        text.draw_text(dc, top_fmt, &card.primary, top_rect, palette.fg_primary, align);
+        text.draw_text(
+            dc,
+            &text.caption,
+            &card.secondary,
+            bot_rect,
+            palette.fg_secondary,
+            align,
+        );
+    }
+
+    Ok(())
+}
+
+/// Paints an expanded floating squircle panel with header, live stat progress bars, and action buttons.
+pub fn paint_panel_content(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    text: &TextEngine,
+    panel: &GlassPanelView,
+    palette: &GlassPalette,
+) -> Result<(), GlassError> {
+    let mut panel_palette = *palette;
+    if panel_palette.mode != ThemeMode::HighContrast {
+        panel_palette.tint_top = panel_palette
+            .tint_top
+            .with_alpha((panel_palette.tint_top.a + 0.16).min(0.68));
+        panel_palette.tint_bottom = panel_palette
+            .tint_bottom
+            .with_alpha((panel_palette.tint_bottom.a + 0.16).min(0.68));
+    }
+    let mut layer = GlassBoxLayer::new(panel.spec, panel_palette);
+    layer.elevation = 22.0;
+    layer.rim_width = 1.15;
+    paint_squircle_layer(dc, factory, &layer)?;
+
+    let r = panel.spec.rect;
+    let pad = 16.0_f32;
+    let header_w = (r.w - pad * 2.0).max(40.0);
+    text.draw_text(
+        dc,
+        &text.title,
+        &panel.title,
+        Rect::new(r.x + pad, r.y + 12.0, header_w, 24.0),
+        palette.fg_primary,
+        TextAlign::Left,
+    );
+    text.draw_text(
+        dc,
+        &text.caption,
+        &panel.subtitle,
+        Rect::new(r.x + pad, r.y + 34.0, header_w, 18.0),
+        palette.fg_secondary,
+        TextAlign::Left,
+    );
+
+    // Subtle divider under header.
+    fill_solid_rect(
+        dc,
+        Rect::new(r.x + pad, r.y + 56.0, header_w, 1.0),
+        0.5,
+        palette.fg_primary.with_alpha(0.10),
+    );
+
+    let mut sy = r.y + 64.0;
+
+    // Optional live search box for Start & Search launcher.
+    if let Some(query) = &panel.search_query {
+        let box_rect = Rect::new(r.x + pad, sy, header_w, 34.0);
+        fill_solid_rect(dc, box_rect, 11.0, palette.fg_primary.with_alpha(0.08));
+        stroke_solid_rect(dc, box_rect, 11.0, 1.1, palette.accent.with_alpha(0.75));
+        let display = if query.is_empty() {
+            "Type app name or math (e.g. 12*5)…"
+        } else {
+            query.as_str()
+        };
+        let color = if query.is_empty() {
+            palette.fg_secondary
+        } else {
+            palette.fg_primary
+        };
+        text.draw_text(
+            dc,
+            &text.body_medium,
+            display,
+            box_rect.inset(12.0, 0.0),
+            color,
+            TextAlign::Left,
+        );
+        sy += 42.0;
+    }
+
+    // Optional live hardware sparkline charts (CPU / RAM graphs for Task Manager).
+    if !panel.sparklines.is_empty() {
+        let cols = panel.sparklines.len().min(2);
+        let gap = 10.0_f32;
+        let card_w = ((header_w - gap * cols.saturating_sub(1) as f32) / cols as f32).max(80.0);
+        let card_h = 72.0_f32;
+        for (idx, sp) in panel.sparklines.iter().take(2).enumerate() {
+            let cx = r.x + pad + idx as f32 * (card_w + gap);
+            let card_rect = Rect::new(cx, sy, card_w, card_h);
+            fill_solid_rect(dc, card_rect, 12.0, palette.fg_primary.with_alpha(0.06));
+            stroke_solid_rect(dc, card_rect, 12.0, 1.0, palette.fg_primary.with_alpha(0.10));
+            text.draw_text(
+                dc,
+                &text.caption,
+                &sp.label,
+                Rect::new(cx + 10.0, sy + 6.0, card_w * 0.45, 16.0),
+                palette.fg_secondary,
+                TextAlign::Left,
+            );
+            text.draw_text(
+                dc,
+                &text.mono,
+                &sp.value,
+                Rect::new(cx + card_w * 0.35, sy + 6.0, card_w * 0.65 - 10.0, 16.0),
+                palette.fg_primary,
+                TextAlign::Right,
+            );
+            let plot = Rect::new(cx + 10.0, sy + 26.0, (card_w - 20.0).max(20.0), 36.0);
+            if sp.points.len() >= 2 {
+                let step = plot.w / (sp.points.len() - 1) as f32;
+                let pts: Vec<windows_numerics::Vector2> = sp
+                    .points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| windows_numerics::Vector2 {
+                        X: plot.x + i as f32 * step,
+                        Y: plot.bottom() - v.clamp(0.0, 1.0) * plot.h,
+                    })
+                    .collect();
+
+                if let Ok(area_geo) = unsafe { factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { area_geo.Open() }
+                {
+                    unsafe {
+                        sink.BeginFigure(
+                            windows_numerics::Vector2 {
+                                X: pts[0].X,
+                                Y: plot.bottom(),
+                            },
+                            D2D1_FIGURE_BEGIN_FILLED,
+                        );
+                        for pt in &pts {
+                            sink.AddLine(*pt);
+                        }
+                        sink.AddLine(windows_numerics::Vector2 {
+                            X: pts[pts.len() - 1].X,
+                            Y: plot.bottom(),
+                        });
+                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    }
+                    if unsafe { sink.Close() }.is_ok()
+                        && let Ok(fill_brush) = vertical_gradient_brush(
+                            dc,
+                            plot,
+                            palette.accent.with_alpha(0.34),
+                            palette.accent.with_alpha(0.0),
+                        )
+                    {
+                        unsafe {
+                            dc.FillGeometry(&area_geo, &fill_brush, None);
+                        }
+                    }
+                }
+
+                if let Ok(line_geo) = unsafe { factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { line_geo.Open() }
+                {
+                    unsafe {
+                        sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
+                        for pt in &pts[1..] {
+                            sink.AddLine(*pt);
+                        }
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    if unsafe { sink.Close() }.is_ok()
+                        && let Ok(stroke_brush) =
+                            unsafe { dc.CreateSolidColorBrush(&d2d_color(palette.accent), None) }
+                    {
+                        unsafe {
+                            dc.DrawGeometry(&line_geo, &stroke_brush, 2.0, None);
+                        }
+                    }
+                }
+            }
+        }
+        sy += card_h + 12.0;
+    }
+
+    // Live stat bars.
+    for stat in &panel.stats {
+        text.draw_text(
+            dc,
+            &text.caption,
+            &stat.label,
+            Rect::new(r.x + pad, sy, header_w * 0.5, 16.0),
+            palette.fg_secondary,
+            TextAlign::Left,
+        );
+        text.draw_text(
+            dc,
+            &text.mono,
+            &stat.value,
+            Rect::new(r.x + pad + header_w * 0.45, sy, header_w * 0.55, 16.0),
+            palette.fg_primary,
+            TextAlign::Right,
+        );
+        let track = Rect::new(r.x + pad, sy + 18.0, header_w, 6.0);
+        fill_solid_rect(dc, track, 3.0, palette.fg_primary.with_alpha(0.12));
+        let fill_w = (track.w * stat.fill_ratio.clamp(0.0, 1.0)).max(6.0);
+        if stat.fill_ratio > 0.001 {
+            fill_solid_rect(
+                dc,
+                Rect::new(track.x, track.y, fill_w, track.h),
+                3.0,
+                palette.accent,
+            );
+        }
+        sy += 32.0;
+    }
+
+    // Interactive squircle list rows (Search results, Task Manager alerts/hogs, Explorer entries).
+    for row in &panel.rows {
+        let rr = row.spec.rect;
+        let radius = row.spec.clamped_radius();
+        let (bg, border, title_color, badge_color) = match row.alert_tier {
+            3 => (
+                Rgba::new(0.95, 0.22, 0.26, if row.hovered { 0.34 } else { 0.24 }),
+                Some((Rgba::new(1.0, 0.36, 0.38, 0.80), 1.1)),
+                palette.fg_primary,
+                Rgba::new(1.0, 0.58, 0.56, 0.98),
+            ),
+            2 => (
+                Rgba::new(1.0, 0.58, 0.14, if row.hovered { 0.28 } else { 0.20 }),
+                Some((Rgba::new(1.0, 0.70, 0.26, 0.68), 1.0)),
+                palette.fg_primary,
+                Rgba::new(1.0, 0.82, 0.40, 0.96),
+            ),
+            _ => {
+                let bg = if row.selected {
+                    palette.accent.with_alpha(0.26)
+                } else if row.hovered {
+                    palette.fg_primary.with_alpha(0.13)
+                } else {
+                    palette.fg_primary.with_alpha(0.05)
+                };
+                let border = if row.selected {
+                    Some((palette.accent.with_alpha(0.75), 1.0))
+                } else if palette.mode != ThemeMode::HighContrast {
+                    Some((palette.rim_top.with_alpha(0.14), 0.75))
+                } else {
+                    None
+                };
+                let tc = if row.danger {
+                    palette.fg_secondary
+                } else {
+                    palette.fg_primary
+                };
+                let bc = if row.danger {
+                    Rgba::new(0.98, 0.72, 0.30, 0.92)
+                } else {
+                    palette.fg_secondary
+                };
+                (bg, border, tc, bc)
+            }
+        };
+        fill_solid_rect(dc, rr, radius, bg);
+        if let Some((bcol, bw)) = border {
+            stroke_solid_rect(dc, rr.inset(0.4, 0.4), (radius - 0.4).max(0.0), bw, bcol);
+        }
+        text.draw_text(
+            dc,
+            &text.body,
+            &row.title,
+            Rect::new(rr.x + 10.0, rr.y, (rr.w * 0.58 - 12.0).max(20.0), rr.h),
+            title_color,
+            TextAlign::Left,
+        );
+        text.draw_text(
+            dc,
+            &text.mono,
+            &row.badge,
+            Rect::new(rr.x + rr.w * 0.54, rr.y, (rr.w * 0.46 - 10.0).max(20.0), rr.h),
+            badge_color,
+            TextAlign::Right,
+        );
+    }
+
+    // Visual drive cards and icon grid tiles (Windows Explorer-style This PC & folder grid).
+    for tile in &panel.tiles {
+        let tr = tile.spec.rect;
+        let bg = if tile.pressed {
+            palette.accent.with_alpha(0.32)
+        } else if tile.hovered {
+            palette.fg_primary.with_alpha(0.15)
+        } else {
+            palette.fg_primary.with_alpha(0.06)
+        };
+        if let Ok(geo) = build_squircle_geometry(factory, tile.spec)
+            && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(bg), None) }
+        {
+            unsafe {
+                dc.FillGeometry(&geo, &brush, None);
+            }
+        }
+        let border = if tile.hovered {
+            palette.rim_top.with_alpha(0.50)
+        } else {
+            palette.rim_top.with_alpha(0.24)
+        };
+        if let Ok(geo) = build_squircle_geometry(factory, tile.spec)
+            && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(border), None) }
+        {
+            unsafe {
+                dc.DrawGeometry(&geo, &brush, if tile.hovered { 1.1 } else { 0.85 }, None);
+            }
+        }
+
+        if let Some(ratio) = tile.usage_ratio {
+            // Wide horizontal Windows Explorer drive card with capacity bar.
+            let icon_rect = Rect::new(tr.x + 12.0, tr.y + (tr.h - 44.0) * 0.5, 52.0, 44.0);
+            draw_tile_icon(dc, factory, text, tile.kind, icon_rect, &tile.ext_badge, palette);
+            let tx = tr.x + 74.0;
+            let tw = (tr.w - 88.0).max(40.0);
+            text.draw_text(
+                dc,
+                &text.body_medium,
+                &tile.title,
+                Rect::new(tx, tr.y + 12.0, tw, 20.0),
+                palette.fg_primary,
+                TextAlign::Left,
+            );
+            let track = Rect::new(tx, tr.y + 38.0, tw, 7.0);
+            fill_solid_rect(dc, track, 3.5, palette.fg_primary.with_alpha(0.16));
+            let clamped = ratio.clamp(0.0, 1.0);
+            if clamped > 0.005 {
+                let fill_color = if clamped >= 0.88 {
+                    Rgba::new(0.95, 0.27, 0.30, 0.96)
+                } else {
+                    Rgba::new(0.21, 0.61, 1.0, 0.96)
+                };
+                fill_solid_rect(
+                    dc,
+                    Rect::new(track.x, track.y, (track.w * clamped).max(6.0), track.h),
+                    3.5,
+                    fill_color,
+                );
+            }
+            text.draw_text(
+                dc,
+                &text.caption,
+                &tile.subtitle,
+                Rect::new(tx, tr.y + 50.0, tw, 18.0),
+                palette.fg_secondary,
+                TextAlign::Left,
+            );
+        } else {
+            // Vertical visual icon tile (Folder / Image / Video / Audio / Archive / App / Document).
+            let icon_rect = Rect::new(tr.center().x - 24.0, tr.y + 10.0, 48.0, 42.0);
+            draw_tile_icon(dc, factory, text, tile.kind, icon_rect, &tile.ext_badge, palette);
+            let inner_w = (tr.w - 14.0).max(32.0);
+            text.draw_text(
+                dc,
+                &text.body_medium,
+                &tile.title,
+                Rect::new(tr.x + 7.0, tr.y + 55.0, inner_w, 18.0),
+                palette.fg_primary,
+                TextAlign::Center,
+            );
+            text.draw_text(
+                dc,
+                &text.caption,
+                &tile.subtitle,
+                Rect::new(tr.x + 7.0, tr.y + 73.0, inner_w, 15.0),
+                palette.fg_secondary,
+                TextAlign::Center,
+            );
+        }
+    }
+
+    // Squircle action buttons.
+    for btn in &panel.buttons {
+        let br = btn.spec.rect;
+        let bg = if btn.pressed {
+            palette.accent.with_alpha(0.42)
+        } else if btn.active {
+            palette.accent.with_alpha(if btn.hovered { 0.34 } else { 0.24 })
+        } else if btn.hovered {
+            palette.fg_primary.with_alpha(0.14)
+        } else {
+            palette.fg_primary.with_alpha(0.07)
+        };
+        if let Ok(geo) = build_squircle_geometry(factory, btn.spec)
+            && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(bg), None) }
+        {
+            unsafe {
+                dc.FillGeometry(&geo, &brush, None);
+            }
+        }
+        let border = if btn.active {
+            palette.accent.with_alpha(0.75)
+        } else {
+            palette.rim_top.with_alpha(if btn.hovered { 0.42 } else { 0.22 })
+        };
+        if let Ok(geo) = build_squircle_geometry(factory, btn.spec)
+            && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(border), None) }
+        {
+            unsafe {
+                dc.DrawGeometry(&geo, &brush, 1.0, None);
+            }
+        }
+        text.draw_text(
+            dc,
+            &text.body_medium,
+            &btn.label,
+            Rect::new(br.x + 12.0, br.y + 5.0, (br.w - 24.0).max(20.0), 19.0),
+            palette.fg_primary,
+            TextAlign::Left,
+        );
+        text.draw_text(
+            dc,
+            &text.caption,
+            &btn.detail,
+            Rect::new(br.x + 12.0, br.y + 23.0, (br.w - 24.0).max(20.0), 15.0),
+            palette.fg_secondary,
+            TextAlign::Left,
+        );
+    }
+
+    Ok(())
+}

@@ -1,0 +1,1863 @@
+//! Interactive UI Bar controller powering the Squircle Bar, Central Pill, Search Bar,
+//! Task Manager, File Explorer, Weather App, and Quick Settings (including portable Run-with-Windows
+//! checkmark and opt-in Replace Taskbar switch).
+
+use crate::{BarLayoutEngine, PillState};
+use velvet_core::color::ThemeMode;
+use velvet_core::config::{BarLayout, Config, Edge};
+use velvet_core::models::{
+    BarIslandKind, DriveInfo, DriveKind, FileEntry, MonitorInfo, ProcessSample, SearchItem, SystemSnapshot,
+    WindowSummary,
+};
+use velvet_core::squircle::{Point, Rect, SquircleSpec};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenPanel {
+    PillHome,
+    StartHub,
+    WeatherCard,
+    SystemMonitor,
+    ExplorerPanel,
+    QuickSettings,
+    ClockCalendar,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BarAction {
+    TogglePanel(OpenPanel),
+    ActivateWindow(u64),
+    MinimizeWindow(u64),
+    LaunchSearchItem(String),
+    TerminateProcess(u32),
+    CycleTaskSort,
+    ToggleTaskMgrView,
+    DisableStartupApp(String),
+    OptimizeSystemSafe,
+    ExplainLatestAlert,
+    OpenExplorerEntry(String),
+    ExplorerBack,
+    ExplorerUp,
+    ExplorerHome,
+    ExplorerThisPc,
+    ExplorerPrevPage,
+    ExplorerNextPage,
+    RefreshWeatherOnline,
+    OpenWeatherBrowser,
+    CycleBarLayout,
+    ToggleTheme,
+    ToggleAutostart,
+    ToggleReplaceTaskbar,
+    ToggleAutoHide,
+    ExpandFromOrb,
+    CollapseToOrb,
+    OpenSystemSetting(String),
+    StartFocusTimer(u32),
+    TogglePauseTimer,
+    ClearFocusTimer,
+    DismissPanels,
+    ExitTryMode,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BarSnapshot {
+    pub windows: Vec<WindowSummary>,
+    pub system: SystemSnapshot,
+    pub process_count: usize,
+    pub top_processes: Vec<(ProcessSample, bool)>,
+    pub top_process_alerts: Vec<(u8, String)>,
+    pub startup_items: Vec<(String, String, u8, bool)>,
+    pub startup_optional_count: usize,
+    pub ai_ready: bool,
+    pub ai_status: String,
+    pub task_health_summary: String,
+    pub cpu_history: Vec<f32>,
+    pub ram_history: Vec<f32>,
+    pub search_results: Vec<SearchItem>,
+    pub explorer_path: String,
+    pub explorer_entries: Vec<FileEntry>,
+    pub explorer_can_back: bool,
+    pub drives: Vec<DriveInfo>,
+    pub quick_folders: Vec<FileEntry>,
+    pub weather_badge: String,
+    pub weather_city: String,
+    pub weather_detail: String,
+    pub weather_source_url: Option<String>,
+    pub autostart_enabled: bool,
+    pub taskbar_replaced: bool,
+    pub has_open_app: bool,
+    pub foreground_window_id: Option<u64>,
+    pub clock_time: String,
+    pub clock_date: String,
+    pub fullscreen: bool,
+    pub status_message: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarChip {
+    pub rect: Rect,
+    pub radius: f32,
+    pub label: String,
+    pub active: bool,
+    pub hovered: bool,
+    pub action: BarAction,
+    pub secondary_action: Option<BarAction>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IslandCard {
+    pub kind: BarIslandKind,
+    pub spec: SquircleSpec,
+    pub primary_text: String,
+    pub secondary_text: String,
+    pub hovered: bool,
+    pub pressed: bool,
+    pub active: bool,
+    pub accent_dot: bool,
+    pub chips: Vec<BarChip>,
+    pub action: BarAction,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelStatRow {
+    pub label: String,
+    pub value: String,
+    pub fill_ratio: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelSparkline {
+    pub label: String,
+    pub value: String,
+    pub points: Vec<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelListRow {
+    pub spec: SquircleSpec,
+    pub title: String,
+    pub badge: String,
+    pub selected: bool,
+    pub hovered: bool,
+    pub danger: bool,
+    pub alert_tier: u8,
+    pub action: BarAction,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelButton {
+    pub spec: SquircleSpec,
+    pub label: String,
+    pub detail: String,
+    pub active: bool,
+    pub hovered: bool,
+    pub pressed: bool,
+    pub action: BarAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileKind {
+    Folder,
+    DriveFixed,
+    DriveRemovable,
+    DriveNetwork,
+    Image,
+    Video,
+    Audio,
+    Archive,
+    App,
+    Document,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelTile {
+    pub spec: SquircleSpec,
+    pub kind: TileKind,
+    pub title: String,
+    pub subtitle: String,
+    pub ext_badge: String,
+    pub usage_ratio: Option<f32>,
+    pub hovered: bool,
+    pub pressed: bool,
+    pub action: BarAction,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloatingPanel {
+    pub kind: OpenPanel,
+    pub spec: SquircleSpec,
+    pub title: String,
+    pub subtitle: String,
+    pub search_query: Option<String>,
+    pub sparklines: Vec<PanelSparkline>,
+    pub stats: Vec<PanelStatRow>,
+    pub rows: Vec<PanelListRow>,
+    pub tiles: Vec<PanelTile>,
+    pub buttons: Vec<PanelButton>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BarScene {
+    pub visible: bool,
+    pub islands: Vec<IslandCard>,
+    pub panel: Option<FloatingPanel>,
+}
+
+impl BarScene {
+    pub fn hit_test(&self, pt: Point) -> Option<(Option<BarIslandKind>, BarAction, Option<BarAction>)> {
+        if !self.visible {
+            return None;
+        }
+        if let Some(panel) = &self.panel {
+            for btn in &panel.buttons {
+                if btn.spec.contains(pt) {
+                    return Some((None, btn.action.clone(), None));
+                }
+            }
+            for tile in &panel.tiles {
+                if tile.spec.contains(pt) {
+                    return Some((None, tile.action.clone(), None));
+                }
+            }
+            for row in &panel.rows {
+                if row.spec.contains(pt) {
+                    return Some((None, row.action.clone(), None));
+                }
+            }
+            if panel.spec.contains(pt) {
+                return Some((None, BarAction::TogglePanel(panel.kind), None));
+            }
+        }
+        for island in &self.islands {
+            for chip in &island.chips {
+                if chip.rect.contains_point(pt) {
+                    return Some((
+                        Some(island.kind),
+                        chip.action.clone(),
+                        chip.secondary_action.clone(),
+                    ));
+                }
+            }
+            if island.spec.contains(pt) {
+                return Some((Some(island.kind), island.action.clone(), None));
+            }
+        }
+        None
+    }
+
+    pub fn hit_test_action(&self, pt: Point) -> Option<(Option<BarIslandKind>, BarAction)> {
+        if let Some(panel) = &self.panel {
+            for btn in &panel.buttons {
+                if btn.spec.contains(pt) {
+                    return Some((None, btn.action.clone()));
+                }
+            }
+            for tile in &panel.tiles {
+                if tile.spec.contains(pt) {
+                    return Some((None, tile.action.clone()));
+                }
+            }
+            for row in &panel.rows {
+                if row.spec.contains(pt) {
+                    return Some((None, row.action.clone()));
+                }
+            }
+            if panel.spec.contains(pt) {
+                return None;
+            }
+        }
+        for island in &self.islands {
+            for chip in &island.chips {
+                if chip.rect.contains_point(pt) {
+                    return Some((Some(island.kind), chip.action.clone()));
+                }
+            }
+            if island.spec.contains(pt) {
+                return Some((Some(island.kind), island.action.clone()));
+            }
+        }
+        None
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BarController {
+    pub hovered_island: Option<BarIslandKind>,
+    pub hovered_action: Option<BarAction>,
+    pub pressed_action: Option<BarAction>,
+    pub active_panel: Option<OpenPanel>,
+    pub timer_remaining_secs: Option<u32>,
+    pub timer_paused: bool,
+    pub active_window_id: Option<u64>,
+    pub search_query: String,
+    pub search_selected: usize,
+    pub task_sort_mode: u8,
+    pub taskmgr_show_startup: bool,
+    pub explorer_page: usize,
+    pub orb_expanded: bool,
+    pub force_orb: bool,
+    pub last_has_open_app: bool,
+    pub last_foreground_id: Option<u64>,
+}
+
+impl BarController {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn wants_keyboard(&self) -> bool {
+        self.active_panel == Some(OpenPanel::StartHub)
+    }
+
+    pub fn on_pointer_move(&mut self, scene: &BarScene, pt: Point) -> bool {
+        let (next_island, next_action) = match scene.hit_test_action(pt) {
+            Some((island, action)) => (island, Some(action)),
+            None => (None, None),
+        };
+        let changed = self.hovered_island != next_island || self.hovered_action != next_action;
+        self.hovered_island = next_island;
+        self.hovered_action = next_action;
+        changed
+    }
+
+    pub fn on_pointer_leave(&mut self) -> bool {
+        let changed =
+            self.hovered_island.is_some() || self.hovered_action.is_some() || self.pressed_action.is_some();
+        self.hovered_island = None;
+        self.hovered_action = None;
+        self.pressed_action = None;
+        changed
+    }
+
+    pub fn on_press(&mut self, scene: &BarScene, pt: Point) -> bool {
+        let next_pressed = scene.hit_test_action(pt).map(|(_, action)| action);
+        let changed = self.pressed_action != next_pressed;
+        self.pressed_action = next_pressed;
+        changed
+    }
+
+    pub fn on_release(&mut self, scene: &BarScene, pt: Point, right_click: bool) -> Option<BarAction> {
+        let was_pressed = self.pressed_action.take();
+        let (_, primary, secondary) = scene.hit_test(pt)?;
+        if right_click {
+            return secondary;
+        }
+        if let Some(pressed) = was_pressed
+            && pressed != primary
+        {
+            return None;
+        }
+        if let Some(panel) = &scene.panel
+            && panel.spec.contains(pt)
+            && !panel.buttons.iter().any(|b| b.spec.contains(pt))
+            && !panel.tiles.iter().any(|t| t.spec.contains(pt))
+            && !panel.rows.iter().any(|r| r.spec.contains(pt))
+        {
+            return None;
+        }
+        Some(primary)
+    }
+
+    pub fn sync_window_activity(&mut self, snapshot: &BarSnapshot) {
+        if !snapshot.has_open_app {
+            self.orb_expanded = false;
+        } else if !self.last_has_open_app {
+            if self.active_panel.is_none() && self.hovered_island.is_none() {
+                self.orb_expanded = false;
+            }
+        } else if snapshot.foreground_window_id.is_some()
+            && snapshot.foreground_window_id != self.last_foreground_id
+            && self.active_panel.is_none()
+            && self.hovered_island.is_none()
+        {
+            self.orb_expanded = false;
+        }
+        self.last_has_open_app = snapshot.has_open_app;
+        self.last_foreground_id = snapshot.foreground_window_id;
+    }
+
+    pub fn is_collapsed_to_orb(&self, config: &Config, snapshot: &BarSnapshot) -> bool {
+        if self.active_panel.is_some() {
+            return false;
+        }
+        self.force_orb || (config.bar.auto_hide && snapshot.has_open_app && !self.orb_expanded)
+    }
+
+    pub fn on_escape(&mut self) -> bool {
+        if self.active_panel.take().is_some() {
+            true
+        } else if self.orb_expanded {
+            self.orb_expanded = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn on_char(&mut self, ch: char) -> bool {
+        if !self.wants_keyboard() || ch.is_control() || self.search_query.len() >= 64 {
+            return false;
+        }
+        self.search_query.push(ch);
+        self.search_selected = 0;
+        true
+    }
+
+    pub fn on_backspace(&mut self) -> bool {
+        if !self.wants_keyboard() {
+            return false;
+        }
+        let popped = self.search_query.pop().is_some();
+        if popped {
+            self.search_selected = 0;
+        }
+        popped
+    }
+
+    pub fn on_arrow(&mut self, down: bool, max_items: usize) -> bool {
+        if !self.wants_keyboard() || max_items == 0 {
+            return false;
+        }
+        let next = if down {
+            (self.search_selected + 1).min(max_items - 1)
+        } else {
+            self.search_selected.saturating_sub(1)
+        };
+        let changed = next != self.search_selected;
+        self.search_selected = next;
+        changed
+    }
+
+    pub fn on_tick_1s(&mut self) -> bool {
+        if self.timer_paused {
+            return false;
+        }
+        let Some(secs) = self.timer_remaining_secs else {
+            return false;
+        };
+        if secs <= 1 {
+            self.timer_remaining_secs = None;
+            self.timer_paused = false;
+        } else {
+            self.timer_remaining_secs = Some(secs - 1);
+        }
+        true
+    }
+
+    pub fn apply_local_action(&mut self, config: &mut Config, action: &BarAction) -> bool {
+        match action {
+            BarAction::TogglePanel(panel) => {
+                self.active_panel = if self.active_panel == Some(*panel) {
+                    None
+                } else {
+                    Some(*panel)
+                };
+                if self.active_panel == Some(OpenPanel::StartHub) {
+                    self.search_selected = 0;
+                }
+                true
+            }
+            BarAction::CycleTaskSort => {
+                self.task_sort_mode = (self.task_sort_mode + 1) % 3;
+                true
+            }
+            BarAction::ToggleTaskMgrView => {
+                self.taskmgr_show_startup = !self.taskmgr_show_startup;
+                true
+            }
+            BarAction::CycleBarLayout => {
+                config.bar.layout = match config.bar.layout {
+                    BarLayout::FloatingIslands => BarLayout::FullWidth,
+                    BarLayout::FullWidth => BarLayout::LeftAligned,
+                    BarLayout::LeftAligned => BarLayout::FloatingIslands,
+                };
+                true
+            }
+            BarAction::ToggleTheme => {
+                config.theme = match config.theme {
+                    ThemeMode::Dark => ThemeMode::Light,
+                    ThemeMode::Light | ThemeMode::HighContrast => ThemeMode::Dark,
+                };
+                true
+            }
+            BarAction::StartFocusTimer(secs) => {
+                self.timer_remaining_secs = Some((*secs).max(1));
+                self.timer_paused = false;
+                true
+            }
+            BarAction::TogglePauseTimer => {
+                if self.timer_remaining_secs.is_some() {
+                    self.timer_paused = !self.timer_paused;
+                    true
+                } else {
+                    false
+                }
+            }
+            BarAction::ClearFocusTimer => {
+                let had = self.timer_remaining_secs.take().is_some();
+                self.timer_paused = false;
+                had
+            }
+            BarAction::ToggleAutoHide => {
+                config.bar.auto_hide = !config.bar.auto_hide;
+                if !config.bar.auto_hide {
+                    self.force_orb = false;
+                }
+                true
+            }
+            BarAction::ExpandFromOrb => {
+                self.orb_expanded = true;
+                self.force_orb = false;
+                true
+            }
+            BarAction::CollapseToOrb => {
+                self.active_panel = None;
+                self.orb_expanded = false;
+                self.force_orb = true;
+                true
+            }
+            BarAction::DismissPanels => self.active_panel.take().is_some(),
+            BarAction::ActivateWindow(id) => {
+                self.active_window_id = Some(*id);
+                self.orb_expanded = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn format_timer(&self) -> Option<String> {
+        let secs = self.timer_remaining_secs?;
+        let mins = secs / 60;
+        let rem = secs % 60;
+        let prefix = if self.timer_paused { "Paused" } else { "Focus" };
+        Some(format!("{prefix} {mins:02}:{rem:02}"))
+    }
+
+    pub fn build_scene(&self, config: &Config, monitor: &MonitorInfo, snapshot: &BarSnapshot) -> BarScene {
+        if snapshot.fullscreen {
+            return BarScene {
+                visible: false,
+                islands: Vec::new(),
+                panel: None,
+            };
+        }
+
+        if self.is_collapsed_to_orb(config, snapshot) {
+            let size = 44.0_f32;
+            let x = (monitor.work_area.right() - size - 10.0).max(monitor.work_area.x + 8.0);
+            let y = (monitor.work_area.center().y - size * 0.5).clamp(
+                monitor.work_area.y + 16.0,
+                (monitor.work_area.bottom() - size - 16.0).max(monitor.work_area.y + 16.0),
+            );
+            let spec = SquircleSpec::new(Rect::new(x, y, size, size), size * 0.5, 0.0);
+            let action = BarAction::ExpandFromOrb;
+            let hovered = self.hovered_action.as_ref() == Some(&action);
+            let pressed = self.pressed_action.as_ref() == Some(&action);
+            return BarScene {
+                visible: true,
+                islands: vec![IslandCard {
+                    kind: BarIslandKind::Start,
+                    spec,
+                    primary_text: String::new(),
+                    secondary_text: String::new(),
+                    hovered,
+                    pressed,
+                    active: false,
+                    accent_dot: false,
+                    chips: Vec::new(),
+                    action,
+                }],
+                panel: None,
+            };
+        }
+
+        let visible_win_count = snapshot.windows.len().min(4);
+        let apps_width = match visible_win_count {
+            0 => 164.0,
+            1 => 176.0,
+            2 => 236.0,
+            3 => 316.0,
+            _ => 396.0,
+        };
+        let pill_state = PillState {
+            expanded: self.active_panel == Some(OpenPanel::PillHome) || self.timer_remaining_secs.is_some(),
+            active_title: self.format_timer(),
+            privacy_indicator: false,
+        };
+        let layout =
+            BarLayoutEngine::compute_islands_with_apps_width(config, monitor, &pill_state, apps_width);
+
+        let ram_pct = if snapshot.system.memory_total_bytes > 0 {
+            (snapshot.system.memory_used_bytes as f64 / snapshot.system.memory_total_bytes as f64 * 100.0)
+                .clamp(0.0, 100.0) as f32
+        } else {
+            0.0
+        };
+
+        let mut islands = Vec::with_capacity(layout.len());
+        for (kind, spec) in layout {
+            let action = island_primary_action(kind);
+            let active = self.active_panel == panel_for_island(kind);
+            let hovered = self.hovered_island == Some(kind) && self.hovered_action.as_ref() == Some(&action);
+            let pressed = self.pressed_action.as_ref() == Some(&action);
+
+            let (primary_text, secondary_text, accent_dot, chips) = match kind {
+                BarIslandKind::Start => (String::new(), String::new(), false, Vec::new()),
+                BarIslandKind::Apps => {
+                    let chips = build_window_chips(
+                        spec,
+                        &snapshot.windows,
+                        self.active_window_id,
+                        self.hovered_action.as_ref(),
+                    );
+                    let empty_label = if chips.is_empty() {
+                        "Desktop".to_string()
+                    } else {
+                        String::new()
+                    };
+                    (empty_label, String::new(), false, chips)
+                }
+                BarIslandKind::Pill => {
+                    if let Some(timer_text) = self.format_timer() {
+                        let sub = if self.timer_paused {
+                            "Click to resume".to_string()
+                        } else {
+                            "Central Pill".to_string()
+                        };
+                        (timer_text, sub, !self.timer_paused, Vec::new())
+                    } else if let Some(msg) = &snapshot.status_message {
+                        (
+                            truncate_label(msg, 22),
+                            "Redemption 2.0".to_string(),
+                            true,
+                            Vec::new(),
+                        )
+                    } else if let Some(first) = snapshot.windows.first() {
+                        (
+                            truncate_label(&first.title, 18),
+                            "Central Pill".to_string(),
+                            false,
+                            Vec::new(),
+                        )
+                    } else {
+                        (
+                            "Redemption 2.0".to_string(),
+                            if snapshot.ai_ready {
+                                "Qwen3 AI · Ready".to_string()
+                            } else {
+                                "Watcher Active".to_string()
+                            },
+                            snapshot.ai_ready,
+                            Vec::new(),
+                        )
+                    }
+                }
+                BarIslandKind::Weather => (
+                    if snapshot.weather_badge.is_empty() {
+                        "21°C".to_string()
+                    } else {
+                        snapshot.weather_badge.clone()
+                    },
+                    String::new(),
+                    false,
+                    Vec::new(),
+                ),
+                BarIslandKind::SystemStats => (
+                    format!(
+                        "CPU {:>2.0}% · RAM {:>2.0}%",
+                        snapshot.system.cpu_total_percent, ram_pct
+                    ),
+                    if snapshot.ai_ready {
+                        "Qwen3 AI".to_string()
+                    } else {
+                        "Watcher".to_string()
+                    },
+                    snapshot.system.cpu_total_percent >= 85.0 || ram_pct >= 90.0,
+                    Vec::new(),
+                ),
+                BarIslandKind::QuickSettings => (String::new(), String::new(), false, Vec::new()),
+                BarIslandKind::Clock => (
+                    snapshot.clock_time.clone(),
+                    snapshot.clock_date.clone(),
+                    false,
+                    Vec::new(),
+                ),
+            };
+
+            islands.push(IslandCard {
+                kind,
+                spec,
+                primary_text,
+                secondary_text,
+                hovered: hovered || (self.hovered_island == Some(kind) && !chips.is_empty()),
+                pressed,
+                active,
+                accent_dot,
+                chips,
+                action,
+            });
+        }
+
+        let panel = self
+            .active_panel
+            .map(|kind| self.build_panel(kind, config, monitor, snapshot, &islands, ram_pct));
+
+        BarScene {
+            visible: true,
+            islands,
+            panel,
+        }
+    }
+
+    fn build_panel(
+        &self,
+        kind: OpenPanel,
+        config: &Config,
+        monitor: &MonitorInfo,
+        snapshot: &BarSnapshot,
+        islands: &[IslandCard],
+        ram_pct: f32,
+    ) -> FloatingPanel {
+        let panel_w = match kind {
+            OpenPanel::ExplorerPanel => 760.0_f32,
+            OpenPanel::SystemMonitor => 620.0_f32,
+            OpenPanel::StartHub | OpenPanel::QuickSettings => 432.0_f32,
+            _ => 356.0_f32,
+        }
+        .min((monitor.work_area.w - 24.0).max(240.0));
+
+        let panel_h = match kind {
+            OpenPanel::ExplorerPanel => 476.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
+            OpenPanel::SystemMonitor => 456.0_f32.min((monitor.work_area.h - 76.0).max(340.0)),
+            OpenPanel::QuickSettings => 446.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
+            OpenPanel::StartHub => 348.0,
+            OpenPanel::PillHome => 242.0,
+            OpenPanel::WeatherCard | OpenPanel::ClockCalendar => 206.0,
+        };
+
+        let owner_kind = island_for_panel(kind);
+        let owner_rect = islands
+            .iter()
+            .find(|i| i.kind == owner_kind)
+            .map_or(monitor.work_area, |i| i.spec.rect);
+
+        let gap = 12.0_f32;
+        let x = (owner_rect.center().x - panel_w * 0.5).clamp(
+            monitor.work_area.x + 12.0,
+            (monitor.work_area.right() - panel_w - 12.0).max(monitor.work_area.x + 12.0),
+        );
+        let y = match config.bar.edge {
+            Edge::Bottom => (owner_rect.y - panel_h - gap).max(monitor.work_area.y + 12.0),
+            Edge::Top => (owner_rect.bottom() + gap)
+                .min((monitor.work_area.bottom() - panel_h - 12.0).max(monitor.work_area.y + 12.0)),
+        };
+        let spec = SquircleSpec::new(Rect::new(x, y, panel_w, panel_h), 24.0, 0.70);
+
+        let used_gib = snapshot.system.memory_used_bytes as f64 / 1_073_741_824.0;
+        let total_gib = snapshot.system.memory_total_bytes as f64 / 1_073_741_824.0;
+
+        let mut search_query = None;
+        let mut sparklines = Vec::new();
+        let mut stats = Vec::new();
+        let mut row_defs: Vec<(String, String, bool, bool, u8, BarAction)> = Vec::new();
+        let mut tiles = Vec::new();
+        let mut row_top_y = spec.rect.y + 68.0;
+        let button_defs: Vec<(String, String, bool, BarAction)>;
+        let title: String;
+        let subtitle: String;
+
+        match kind {
+            OpenPanel::StartHub => {
+                title = "Search & Start".to_string();
+                subtitle = "Type to search apps or calculate · Esc closes".to_string();
+                search_query = Some(self.search_query.clone());
+                row_top_y = spec.rect.y + 106.0;
+                for (idx, item) in snapshot.search_results.iter().take(5).enumerate() {
+                    row_defs.push((
+                        item.title.clone(),
+                        item.subtitle.clone(),
+                        idx == self.search_selected,
+                        false,
+                        0,
+                        BarAction::LaunchSearchItem(item.id.clone()),
+                    ));
+                }
+                button_defs = vec![
+                    (
+                        "File Explorer".to_string(),
+                        "Browse files".to_string(),
+                        false,
+                        BarAction::TogglePanel(OpenPanel::ExplorerPanel),
+                    ),
+                    (
+                        "Task Manager".to_string(),
+                        "Processes & graphs".to_string(),
+                        false,
+                        BarAction::TogglePanel(OpenPanel::SystemMonitor),
+                    ),
+                ];
+            }
+            OpenPanel::SystemMonitor => {
+                title = "System Intelligence Center".to_string();
+                if !self.taskmgr_show_startup {
+                    let ai_prefix = if snapshot.ai_ready {
+                        "Qwen3-1.7B Ready"
+                    } else {
+                        "AI Off (Watcher)"
+                    };
+                    subtitle = if !snapshot.ai_status.is_empty() {
+                        snapshot.ai_status.clone()
+                    } else if snapshot.task_health_summary.is_empty() {
+                        format!("{ai_prefix} · {} procs", snapshot.process_count)
+                    } else {
+                        format!(
+                            "{ai_prefix} · {} procs · {}",
+                            snapshot.process_count, snapshot.task_health_summary
+                        )
+                    };
+                    sparklines = vec![
+                        PanelSparkline {
+                            label: "CPU".to_string(),
+                            value: format!("{:.1}%", snapshot.system.cpu_total_percent),
+                            points: snapshot.cpu_history.clone(),
+                        },
+                        PanelSparkline {
+                            label: "RAM".to_string(),
+                            value: format!("{used_gib:.1}/{total_gib:.1}G"),
+                            points: snapshot.ram_history.clone(),
+                        },
+                    ];
+                    row_top_y = spec.rect.y + 148.0;
+                    for (idx, (proc, is_protected)) in snapshot.top_processes.iter().take(5).enumerate() {
+                        let mb = proc.memory_bytes as f64 / 1_048_576.0;
+                        let (alert_tier, alert_label) = snapshot
+                            .top_process_alerts
+                            .get(idx)
+                            .map_or((u8::from(*is_protected), ""), |(t, l)| (*t, l.as_str()));
+                        let mem_str = if mb >= 1024.0 {
+                            format!("{:.1} GB", mb / 1024.0)
+                        } else {
+                            format!("{mb:.0} MB")
+                        };
+                        let badge = if !alert_label.is_empty() {
+                            format!("{alert_label} · {mem_str}")
+                        } else if *is_protected {
+                            format!("LOCKED · {mem_str}")
+                        } else {
+                            format!("{:.1}% · {mem_str}", proc.cpu_percent)
+                        };
+                        row_defs.push((
+                            format!("{} ({})", proc.name, proc.pid),
+                            badge,
+                            false,
+                            *is_protected,
+                            alert_tier,
+                            BarAction::TerminateProcess(proc.pid),
+                        ));
+                    }
+                    let sort_name = match self.task_sort_mode {
+                        1 => "Memory",
+                        2 => "Alerts",
+                        _ => "Impact",
+                    };
+                    button_defs = vec![
+                        (
+                            format!("Sort: {sort_name}"),
+                            "Impact / RAM".to_string(),
+                            true,
+                            BarAction::CycleTaskSort,
+                        ),
+                        (
+                            format!("Startup ({})", snapshot.startup_optional_count),
+                            "Boot apps".to_string(),
+                            false,
+                            BarAction::ToggleTaskMgrView,
+                        ),
+                        (
+                            "Optimize".to_string(),
+                            "Safe cleanup".to_string(),
+                            false,
+                            BarAction::OptimizeSystemSafe,
+                        ),
+                        (
+                            "Explain AI".to_string(),
+                            if snapshot.ai_ready {
+                                "Qwen3 Ready"
+                            } else {
+                                "Install AI"
+                            }
+                            .to_string(),
+                            snapshot.ai_ready,
+                            BarAction::ExplainLatestAlert,
+                        ),
+                        (
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                } else {
+                    subtitle = format!(
+                        "{} HKCU startup apps · {} optional · Click to disable",
+                        snapshot.startup_items.len(),
+                        snapshot.startup_optional_count
+                    );
+                    row_top_y = spec.rect.y + 68.0;
+                    for (name, recommendation, alert_tier, is_protected) in
+                        snapshot.startup_items.iter().take(6)
+                    {
+                        row_defs.push((
+                            name.clone(),
+                            recommendation.clone(),
+                            false,
+                            *is_protected,
+                            *alert_tier,
+                            BarAction::DisableStartupApp(name.clone()),
+                        ));
+                    }
+                    button_defs = vec![
+                        (
+                            "← Processes".to_string(),
+                            "Back to live graph".to_string(),
+                            true,
+                            BarAction::ToggleTaskMgrView,
+                        ),
+                        (
+                            "Smart Optimize".to_string(),
+                            "Safe temp cleanup".to_string(),
+                            false,
+                            BarAction::OptimizeSystemSafe,
+                        ),
+                        (
+                            "Explain AI".to_string(),
+                            if snapshot.ai_ready {
+                                "Qwen3 Ready"
+                            } else {
+                                "Install AI"
+                            }
+                            .to_string(),
+                            snapshot.ai_ready,
+                            BarAction::ExplainLatestAlert,
+                        ),
+                        (
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                }
+            }
+            OpenPanel::ExplorerPanel => {
+                let pad = 16.0_f32;
+                let inner_w = (spec.rect.w - pad * 2.0).max(160.0);
+                let gap = 10.0_f32;
+                if snapshot.explorer_path == "::ThisPC" {
+                    title = "This PC".to_string();
+                    subtitle = format!(
+                        "{} drives · Click any disk or quick folder to open",
+                        snapshot.drives.len()
+                    );
+                    let drive_cols = 2usize;
+                    let drive_w = ((inner_w - gap) / drive_cols as f32).max(120.0);
+                    let drive_h = 84.0_f32;
+                    let mut last_y = spec.rect.y + 70.0;
+                    for (idx, d) in snapshot.drives.iter().take(6).enumerate() {
+                        let col = idx % drive_cols;
+                        let row = idx / drive_cols;
+                        let tx = spec.rect.x + pad + col as f32 * (drive_w + gap);
+                        let ty = spec.rect.y + 70.0 + row as f32 * (drive_h + gap);
+                        last_y = ty + drive_h;
+                        let kind = match d.kind {
+                            DriveKind::Removable => TileKind::DriveRemovable,
+                            DriveKind::Network => TileKind::DriveNetwork,
+                            _ => TileKind::DriveFixed,
+                        };
+                        let free_gb = d.free_bytes as f64 / 1_073_741_824.0;
+                        let total_gb = d.total_bytes as f64 / 1_073_741_824.0;
+                        let usage = if d.total_bytes > 0 {
+                            ((d.total_bytes.saturating_sub(d.free_bytes)) as f64 / d.total_bytes as f64)
+                                .clamp(0.0, 1.0) as f32
+                        } else {
+                            0.0
+                        };
+                        let action = BarAction::OpenExplorerEntry(d.root.to_string_lossy().into_owned());
+                        let is_hov = self.hovered_action.as_ref() == Some(&action);
+                        let is_press = self.pressed_action.as_ref() == Some(&action);
+                        tiles.push(PanelTile {
+                            spec: SquircleSpec::new(Rect::new(tx, ty, drive_w, drive_h), 16.0, 0.70),
+                            kind,
+                            title: format!("{} ({}:)", d.label, d.letter),
+                            subtitle: if d.total_bytes > 0 {
+                                format!("{free_gb:.1} GB free of {total_gb:.1} GB")
+                            } else {
+                                "Ready".to_string()
+                            },
+                            ext_badge: format!("{}:", d.letter),
+                            usage_ratio: Some(usage),
+                            hovered: is_hov,
+                            pressed: is_press,
+                            action,
+                        });
+                    }
+                    let qf_y = last_y + 16.0;
+                    let qf_h = 92.0_f32;
+                    if !snapshot.quick_folders.is_empty() && qf_y + qf_h <= spec.rect.bottom() - 68.0 {
+                        let qcols = 4usize;
+                        let qw = ((inner_w - gap * (qcols - 1) as f32) / qcols as f32).max(80.0);
+                        for (idx, qf) in snapshot.quick_folders.iter().take(4).enumerate() {
+                            let tx = spec.rect.x + pad + idx as f32 * (qw + gap);
+                            let action = BarAction::OpenExplorerEntry(qf.path.to_string_lossy().into_owned());
+                            let is_hov = self.hovered_action.as_ref() == Some(&action);
+                            let is_press = self.pressed_action.as_ref() == Some(&action);
+                            tiles.push(PanelTile {
+                                spec: SquircleSpec::new(Rect::new(tx, qf_y, qw, qf_h), 16.0, 0.70),
+                                kind: TileKind::Folder,
+                                title: truncate_label(&qf.name, 14),
+                                subtitle: "Quick Folder".to_string(),
+                                ext_badge: String::new(),
+                                usage_ratio: None,
+                                hovered: is_hov,
+                                pressed: is_press,
+                                action,
+                            });
+                        }
+                    }
+                    let mut btns = vec![(
+                        "← Back".to_string(),
+                        if snapshot.explorer_can_back {
+                            "Previous view"
+                        } else {
+                            "At root"
+                        }
+                        .to_string(),
+                        snapshot.explorer_can_back,
+                        BarAction::ExplorerBack,
+                    )];
+                    if let Some(desktop) = snapshot.quick_folders.iter().find(|f| f.name == "Desktop") {
+                        btns.push((
+                            "Desktop".to_string(),
+                            "Quick open".to_string(),
+                            false,
+                            BarAction::OpenExplorerEntry(desktop.path.to_string_lossy().into_owned()),
+                        ));
+                    }
+                    if let Some(dl) = snapshot.quick_folders.iter().find(|f| f.name == "Downloads") {
+                        btns.push((
+                            "Downloads".to_string(),
+                            "Quick open".to_string(),
+                            false,
+                            BarAction::OpenExplorerEntry(dl.path.to_string_lossy().into_owned()),
+                        ));
+                    }
+                    btns.push((
+                        "Close".to_string(),
+                        "Esc".to_string(),
+                        false,
+                        BarAction::DismissPanels,
+                    ));
+                    button_defs = btns;
+                } else {
+                    const PER_PAGE: usize = 12;
+                    let total_items = snapshot.explorer_entries.len();
+                    let total_pages = total_items.div_ceil(PER_PAGE).max(1);
+                    let page = self.explorer_page.min(total_pages - 1);
+                    title = friendly_folder_title(&snapshot.explorer_path, &snapshot.drives);
+                    subtitle = if total_pages > 1 {
+                        format!(
+                            "{} · {} items · Page {}/{}",
+                            truncate_label(&snapshot.explorer_path, 48),
+                            total_items,
+                            page + 1,
+                            total_pages
+                        )
+                    } else {
+                        format!(
+                            "{} · {} items",
+                            truncate_label(&snapshot.explorer_path, 58),
+                            total_items
+                        )
+                    };
+                    let cols = 4usize;
+                    let tile_w = ((inner_w - gap * (cols - 1) as f32) / cols as f32).max(80.0);
+                    let tile_h = 96.0_f32;
+                    let slice = snapshot
+                        .explorer_entries
+                        .iter()
+                        .skip(page * PER_PAGE)
+                        .take(PER_PAGE);
+                    for (idx, entry) in slice.enumerate() {
+                        let col = idx % cols;
+                        let row = idx / cols;
+                        let tx = spec.rect.x + pad + col as f32 * (tile_w + gap);
+                        let ty = spec.rect.y + 68.0 + row as f32 * (tile_h + gap);
+                        let (kind, ext_badge) = classify_file_tile(entry);
+                        let sub = if entry.is_dir {
+                            "Folder".to_string()
+                        } else if entry.size_bytes >= 1_073_741_824 {
+                            format!("{:.1} GB", entry.size_bytes as f64 / 1_073_741_824.0)
+                        } else if entry.size_bytes >= 1_048_576 {
+                            format!("{:.1} MB", entry.size_bytes as f64 / 1_048_576.0)
+                        } else {
+                            format!("{:.0} KB", (entry.size_bytes as f64 / 1024.0).max(1.0))
+                        };
+                        let action = BarAction::OpenExplorerEntry(entry.path.to_string_lossy().into_owned());
+                        let is_hov = self.hovered_action.as_ref() == Some(&action);
+                        let is_press = self.pressed_action.as_ref() == Some(&action);
+                        tiles.push(PanelTile {
+                            spec: SquircleSpec::new(Rect::new(tx, ty, tile_w, tile_h), 16.0, 0.70),
+                            kind,
+                            title: truncate_label(&entry.name, 16),
+                            subtitle: sub,
+                            ext_badge,
+                            usage_ratio: None,
+                            hovered: is_hov,
+                            pressed: is_press,
+                            action,
+                        });
+                    }
+                    let mut btns = vec![
+                        (
+                            "← Back".to_string(),
+                            if snapshot.explorer_can_back {
+                                "Previous"
+                            } else {
+                                "Start"
+                            }
+                            .to_string(),
+                            snapshot.explorer_can_back,
+                            BarAction::ExplorerBack,
+                        ),
+                        (
+                            "↑ Up".to_string(),
+                            "Parent folder".to_string(),
+                            false,
+                            BarAction::ExplorerUp,
+                        ),
+                        (
+                            "This PC".to_string(),
+                            "All disks".to_string(),
+                            true,
+                            BarAction::ExplorerThisPc,
+                        ),
+                    ];
+                    if total_pages > 1 {
+                        btns.push((
+                            "◀ Prev".to_string(),
+                            format!("Page {}", page + 1),
+                            page > 0,
+                            BarAction::ExplorerPrevPage,
+                        ));
+                        btns.push((
+                            "Next ▶".to_string(),
+                            format!("of {total_pages}"),
+                            page + 1 < total_pages,
+                            BarAction::ExplorerNextPage,
+                        ));
+                    } else {
+                        btns.push((
+                            "Close".to_string(),
+                            "Esc".to_string(),
+                            false,
+                            BarAction::DismissPanels,
+                        ));
+                    }
+                    button_defs = btns;
+                }
+            }
+            OpenPanel::PillHome => {
+                title = "Central Pill".to_string();
+                subtitle = self
+                    .format_timer()
+                    .unwrap_or_else(|| "Focus timer & quick status".to_string());
+                stats = vec![
+                    PanelStatRow {
+                        label: "CPU".to_string(),
+                        value: format!("{:.0}%", snapshot.system.cpu_total_percent),
+                        fill_ratio: (snapshot.system.cpu_total_percent / 100.0).clamp(0.0, 1.0),
+                    },
+                    PanelStatRow {
+                        label: "Memory".to_string(),
+                        value: format!("{used_gib:.1} / {total_gib:.1} GiB"),
+                        fill_ratio: (ram_pct / 100.0).clamp(0.0, 1.0),
+                    },
+                ];
+                let mid_btn = if self.timer_remaining_secs.is_some() {
+                    (
+                        if self.timer_paused { "Resume" } else { "Pause" }.to_string(),
+                        "Timer".to_string(),
+                        true,
+                        BarAction::TogglePauseTimer,
+                    )
+                } else {
+                    (
+                        "25m Focus".to_string(),
+                        "Deep work".to_string(),
+                        false,
+                        BarAction::StartFocusTimer(1500),
+                    )
+                };
+                let right_btn = if self.timer_remaining_secs.is_some() {
+                    (
+                        "Clear".to_string(),
+                        "Stop timer".to_string(),
+                        false,
+                        BarAction::ClearFocusTimer,
+                    )
+                } else {
+                    (
+                        "Qwen3 AI".to_string(),
+                        if snapshot.ai_ready {
+                            "Local ready"
+                        } else {
+                            "Watcher"
+                        }
+                        .to_string(),
+                        snapshot.ai_ready,
+                        BarAction::TogglePanel(OpenPanel::SystemMonitor),
+                    )
+                };
+                button_defs = vec![
+                    (
+                        "5m Focus".to_string(),
+                        "Short sprint".to_string(),
+                        false,
+                        BarAction::StartFocusTimer(300),
+                    ),
+                    mid_btn,
+                    right_btn,
+                    (
+                        "Hide".to_string(),
+                        "Close pill".to_string(),
+                        false,
+                        BarAction::DismissPanels,
+                    ),
+                ];
+            }
+            OpenPanel::QuickSettings => {
+                let layout_label = match config.bar.layout {
+                    BarLayout::FloatingIslands => "Floating",
+                    BarLayout::FullWidth => "Full Width",
+                    BarLayout::LeftAligned => "Left Aligned",
+                };
+                let theme_label = match config.theme {
+                    ThemeMode::Dark => "Dark",
+                    ThemeMode::Light => "Light",
+                    ThemeMode::HighContrast => "Contrast",
+                };
+                let autostart_mark = if snapshot.autostart_enabled { "✓" } else { "○" };
+                let replace_mark = if snapshot.taskbar_replaced { "✓" } else { "○" };
+                let autohide_mark = if config.bar.auto_hide { "✓" } else { "○" };
+                title = "System Tray & Quick Settings".to_string();
+                subtitle = format!("{} running apps · Wi-Fi · Bluetooth", snapshot.windows.len());
+                row_top_y = spec.rect.y + 66.0;
+                for win in snapshot.windows.iter().take(3) {
+                    row_defs.push((
+                        truncate_label(&win.title, 34),
+                        if win.minimized { "Minimized" } else { "Active" }.to_string(),
+                        self.active_window_id == Some(win.id) && !win.minimized,
+                        false,
+                        0,
+                        BarAction::ActivateWindow(win.id),
+                    ));
+                }
+                button_defs = vec![
+                    (
+                        "Wi-Fi".to_string(),
+                        "Network settings".to_string(),
+                        false,
+                        BarAction::OpenSystemSetting("ms-settings:network-wifi".to_string()),
+                    ),
+                    (
+                        "Bluetooth".to_string(),
+                        "Paired devices".to_string(),
+                        false,
+                        BarAction::OpenSystemSetting("ms-settings:bluetooth".to_string()),
+                    ),
+                    (
+                        format!("{autohide_mark} Auto-Hide Orb"),
+                        "Collapse on open app".to_string(),
+                        config.bar.auto_hide,
+                        BarAction::ToggleAutoHide,
+                    ),
+                    (
+                        "Hide to Orb".to_string(),
+                        "Tuck to side now".to_string(),
+                        false,
+                        BarAction::CollapseToOrb,
+                    ),
+                    (
+                        format!("Layout: {layout_label}"),
+                        "Click to cycle".to_string(),
+                        true,
+                        BarAction::CycleBarLayout,
+                    ),
+                    (
+                        format!("Theme: {theme_label}"),
+                        "Click to toggle".to_string(),
+                        config.theme == ThemeMode::Light,
+                        BarAction::ToggleTheme,
+                    ),
+                    (
+                        format!("{autostart_mark} Run with Windows"),
+                        "HKCU Run key".to_string(),
+                        snapshot.autostart_enabled,
+                        BarAction::ToggleAutostart,
+                    ),
+                    (
+                        format!("{replace_mark} Replace Taskbar"),
+                        "Auto-restores on exit".to_string(),
+                        snapshot.taskbar_replaced,
+                        BarAction::ToggleReplaceTaskbar,
+                    ),
+                    (
+                        "File Explorer".to_string(),
+                        "This PC & disks".to_string(),
+                        false,
+                        BarAction::TogglePanel(OpenPanel::ExplorerPanel),
+                    ),
+                    (
+                        "Exit Redemption".to_string(),
+                        "Restores taskbar".to_string(),
+                        false,
+                        BarAction::ExitTryMode,
+                    ),
+                ];
+            }
+            OpenPanel::WeatherCard => {
+                title = format!("{} · {}", snapshot.weather_city, snapshot.weather_badge);
+                subtitle = snapshot.weather_detail.clone();
+                button_defs = vec![
+                    (
+                        "Refresh Online".to_string(),
+                        "Open-Meteo HTTPS".to_string(),
+                        false,
+                        BarAction::RefreshWeatherOnline,
+                    ),
+                    (
+                        "Open in Browser".to_string(),
+                        "Full forecast".to_string(),
+                        snapshot.weather_source_url.is_some(),
+                        BarAction::OpenWeatherBrowser,
+                    ),
+                ];
+            }
+            OpenPanel::ClockCalendar => {
+                title = snapshot.clock_time.clone();
+                subtitle = snapshot.clock_date.clone();
+                button_defs = vec![
+                    (
+                        "25m Focus".to_string(),
+                        "Start timer".to_string(),
+                        false,
+                        BarAction::StartFocusTimer(1500),
+                    ),
+                    (
+                        "Close".to_string(),
+                        "Esc".to_string(),
+                        false,
+                        BarAction::DismissPanels,
+                    ),
+                ];
+            }
+        }
+
+        let rows = layout_panel_rows(spec.rect, row_top_y, row_defs, &self.hovered_action);
+        let buttons =
+            layout_panel_buttons(spec.rect, button_defs, &self.hovered_action, &self.pressed_action);
+
+        FloatingPanel {
+            kind,
+            spec,
+            title,
+            subtitle,
+            search_query,
+            sparklines,
+            stats,
+            rows,
+            tiles,
+            buttons,
+        }
+    }
+}
+
+fn layout_panel_rows(
+    panel_rect: Rect,
+    start_y: f32,
+    defs: Vec<(String, String, bool, bool, u8, BarAction)>,
+    hovered: &Option<BarAction>,
+) -> Vec<PanelListRow> {
+    let pad = 16.0_f32;
+    let row_h = 30.0_f32;
+    let gap = 4.0_f32;
+    let row_w = (panel_rect.w - pad * 2.0).max(80.0);
+    let mut y = start_y;
+
+    defs.into_iter()
+        .map(|(title, badge, selected, danger, alert_tier, action)| {
+            let is_hov = hovered.as_ref() == Some(&action);
+            let row = PanelListRow {
+                spec: SquircleSpec::new(Rect::new(panel_rect.x + pad, y, row_w, row_h), 10.0, 0.6),
+                title,
+                badge,
+                selected,
+                hovered: is_hov,
+                danger,
+                alert_tier,
+                action,
+            };
+            y += row_h + gap;
+            row
+        })
+        .collect()
+}
+
+fn friendly_folder_title(path: &str, drives: &[DriveInfo]) -> String {
+    if let Some(d) = drives.iter().find(|d| {
+        d.root
+            .to_string_lossy()
+            .trim_end_matches('\\')
+            .eq_ignore_ascii_case(path.trim_end_matches('\\'))
+    }) {
+        return format!("{} ({}:)", d.label, d.letter);
+    }
+    let trimmed = path.trim_end_matches('\\');
+    trimmed
+        .rsplit('\\')
+        .next()
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| path.to_string(), |s| truncate_label(s, 28))
+}
+
+fn classify_file_tile(entry: &FileEntry) -> (TileKind, String) {
+    if entry.is_dir {
+        return (TileKind::Folder, String::new());
+    }
+    let ext = entry
+        .path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let badge: String = ext.to_ascii_uppercase().chars().take(4).collect();
+    let kind = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg" | "ico" | "heic" => TileKind::Image,
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" => TileKind::Video,
+        "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" => TileKind::Audio,
+        "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "iso" => TileKind::Archive,
+        "exe" | "msi" | "appx" | "msix" | "lnk" | "bat" | "cmd" => TileKind::App,
+        _ => TileKind::Document,
+    };
+    (kind, badge)
+}
+
+fn layout_panel_buttons(
+    panel_rect: Rect,
+    defs: Vec<(String, String, bool, BarAction)>,
+    hovered: &Option<BarAction>,
+    pressed: &Option<BarAction>,
+) -> Vec<PanelButton> {
+    if defs.is_empty() {
+        return Vec::new();
+    }
+    let cols = if panel_rect.w >= 520.0 {
+        defs.len().clamp(2, 5)
+    } else {
+        2_usize
+    };
+    let rows = defs.len().div_ceil(cols);
+    let pad = 16.0_f32;
+    let gap = 8.0_f32;
+    let btn_h = 44.0_f32;
+    let total_h = rows as f32 * btn_h + rows.saturating_sub(1) as f32 * gap;
+    let start_y = panel_rect.bottom() - pad - total_h;
+    let btn_w = ((panel_rect.w - pad * 2.0 - gap * cols.saturating_sub(1) as f32) / cols as f32).max(80.0);
+
+    defs.into_iter()
+        .enumerate()
+        .map(|(idx, (label, detail, active, action))| {
+            let col = idx % cols;
+            let row = idx / cols;
+            let x = panel_rect.x + pad + col as f32 * (btn_w + gap);
+            let y = start_y + row as f32 * (btn_h + gap);
+            let is_hov = hovered.as_ref() == Some(&action);
+            let is_press = pressed.as_ref() == Some(&action);
+            PanelButton {
+                spec: SquircleSpec::new(Rect::new(x, y, btn_w, btn_h), 14.0, 0.65),
+                label,
+                detail,
+                active,
+                hovered: is_hov,
+                pressed: is_press,
+                action,
+            }
+        })
+        .collect()
+}
+
+fn build_window_chips(
+    island: SquircleSpec,
+    windows: &[WindowSummary],
+    active_window_id: Option<u64>,
+    hovered: Option<&BarAction>,
+) -> Vec<BarChip> {
+    let shown = windows.iter().take(4).collect::<Vec<_>>();
+    if shown.is_empty() {
+        return Vec::new();
+    }
+    let pad_x = 8.0_f32;
+    let pad_y = 7.0_f32;
+    let gap = 6.0_f32;
+    let avail_w = (island.rect.w - pad_x * 2.0 - gap * shown.len().saturating_sub(1) as f32).max(24.0);
+    let chip_w = (avail_w / shown.len() as f32).min(96.0);
+    let chip_h = (island.rect.h - pad_y * 2.0).max(20.0);
+    let total_w = chip_w * shown.len() as f32 + gap * shown.len().saturating_sub(1) as f32;
+    let mut x = island.rect.x + (island.rect.w - total_w) * 0.5;
+    let y = island.rect.y + pad_y;
+
+    shown
+        .into_iter()
+        .map(|win| {
+            let action = BarAction::ActivateWindow(win.id);
+            let label = short_app_label(&win.app_id, &win.title);
+            let chip = BarChip {
+                rect: Rect::new(x, y, chip_w, chip_h),
+                radius: (chip_h * 0.36).clamp(8.0, 14.0),
+                label,
+                active: active_window_id == Some(win.id) && !win.minimized,
+                hovered: hovered == Some(&action),
+                action,
+                secondary_action: Some(BarAction::MinimizeWindow(win.id)),
+            };
+            x += chip_w + gap;
+            chip
+        })
+        .collect()
+}
+
+fn short_app_label(app_id: &str, title: &str) -> String {
+    let raw = if !app_id.is_empty() { app_id } else { title };
+    let mut chars = raw.chars();
+    let cap = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => "App".to_string(),
+    };
+    truncate_label(&cap, 10)
+}
+
+fn truncate_label(s: &str, max_chars: usize) -> String {
+    let count = s.chars().count();
+    if count <= max_chars {
+        return s.to_string();
+    }
+    let prefix: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{prefix}…")
+}
+
+fn island_primary_action(kind: BarIslandKind) -> BarAction {
+    match kind {
+        BarIslandKind::Start => BarAction::TogglePanel(OpenPanel::StartHub),
+        BarIslandKind::Apps => BarAction::DismissPanels,
+        BarIslandKind::Pill => BarAction::TogglePanel(OpenPanel::PillHome),
+        BarIslandKind::Weather => BarAction::TogglePanel(OpenPanel::WeatherCard),
+        BarIslandKind::SystemStats => BarAction::TogglePanel(OpenPanel::SystemMonitor),
+        BarIslandKind::QuickSettings => BarAction::TogglePanel(OpenPanel::QuickSettings),
+        BarIslandKind::Clock => BarAction::TogglePanel(OpenPanel::ClockCalendar),
+    }
+}
+
+fn panel_for_island(kind: BarIslandKind) -> Option<OpenPanel> {
+    match kind {
+        BarIslandKind::Start => Some(OpenPanel::StartHub),
+        BarIslandKind::Apps => None,
+        BarIslandKind::Pill => Some(OpenPanel::PillHome),
+        BarIslandKind::Weather => Some(OpenPanel::WeatherCard),
+        BarIslandKind::SystemStats => Some(OpenPanel::SystemMonitor),
+        BarIslandKind::QuickSettings => Some(OpenPanel::QuickSettings),
+        BarIslandKind::Clock => Some(OpenPanel::ClockCalendar),
+    }
+}
+
+fn island_for_panel(panel: OpenPanel) -> BarIslandKind {
+    match panel {
+        OpenPanel::PillHome => BarIslandKind::Pill,
+        OpenPanel::StartHub => BarIslandKind::Start,
+        OpenPanel::WeatherCard => BarIslandKind::Weather,
+        OpenPanel::SystemMonitor => BarIslandKind::SystemStats,
+        OpenPanel::ExplorerPanel => BarIslandKind::Apps,
+        OpenPanel::QuickSettings => BarIslandKind::QuickSettings,
+        OpenPanel::ClockCalendar => BarIslandKind::Clock,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_monitor() -> MonitorInfo {
+        MonitorInfo {
+            id: "DISPLAY1".to_string(),
+            bounds: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            work_area: Rect::new(0.0, 0.0, 1920.0, 1032.0),
+            scale_factor: 1.0,
+            primary: true,
+        }
+    }
+
+    fn sample_snapshot() -> BarSnapshot {
+        BarSnapshot {
+            windows: vec![
+                WindowSummary {
+                    id: 101,
+                    pid: 500,
+                    title: "Editor".to_string(),
+                    app_id: "code".to_string(),
+                    monitor_id: "DISPLAY1".to_string(),
+                    minimized: false,
+                    elevated: false,
+                },
+                WindowSummary {
+                    id: 202,
+                    pid: 600,
+                    title: "Browser".to_string(),
+                    app_id: "chrome".to_string(),
+                    monitor_id: "DISPLAY1".to_string(),
+                    minimized: false,
+                    elevated: false,
+                },
+            ],
+            system: SystemSnapshot {
+                timestamp_unix: 1,
+                cpu_total_percent: 23.0,
+                memory_used_bytes: 8 * 1_073_741_824,
+                memory_total_bytes: 16 * 1_073_741_824,
+                disk_bps: 0,
+                network_bps: 0,
+                gpu_percent: 0.0,
+            },
+            process_count: 142,
+            cpu_history: vec![0.1, 0.25, 0.23],
+            ram_history: vec![0.48, 0.50, 0.50],
+            weather_badge: "21°C".to_string(),
+            weather_city: "Local Preview".to_string(),
+            weather_detail: "Partly Cloudy · Humidity 48%".to_string(),
+            clock_time: "21:15".to_string(),
+            clock_date: "Sun, Dec 27".to_string(),
+            ..BarSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn toggle_pill_opens_floating_panel_above_bar_within_work_area() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let snap = sample_snapshot();
+        let mut ctrl = BarController::new();
+
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::PillHome)));
+        let scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert!(scene.visible);
+        let panel = scene.panel.expect("pill home panel should be open");
+        assert!(m.work_area.contains_rect(&panel.spec.rect));
+        let pill = scene
+            .islands
+            .iter()
+            .find(|i| i.kind == BarIslandKind::Pill)
+            .unwrap();
+        assert!(panel.spec.rect.bottom() < pill.spec.rect.y);
+    }
+
+    #[test]
+    fn hit_test_matches_window_chip_and_panel_buttons() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let snap = sample_snapshot();
+        let mut ctrl = BarController::new();
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::QuickSettings));
+        let scene = ctrl.build_scene(&cfg, &m, &snap);
+
+        let apps = scene
+            .islands
+            .iter()
+            .find(|i| i.kind == BarIslandKind::Apps)
+            .unwrap();
+        let chip = &apps.chips[0];
+        let hit = scene.hit_test(chip.rect.center()).expect("chip hit");
+        assert_eq!(hit.1, BarAction::ActivateWindow(101));
+        assert_eq!(hit.2, Some(BarAction::MinimizeWindow(101)));
+
+        let panel = scene.panel.as_ref().unwrap();
+        let btn = &panel.buttons[0];
+        let hit_btn = scene.hit_test(btn.spec.rect.center()).expect("button hit");
+        assert_eq!(
+            hit_btn.1,
+            BarAction::OpenSystemSetting("ms-settings:network-wifi".to_string())
+        );
+        let cycle_btn = &panel.buttons[4];
+        let hit_cycle = scene.hit_test(cycle_btn.spec.rect.center()).expect("cycle hit");
+        assert_eq!(hit_cycle.1, BarAction::CycleBarLayout);
+    }
+
+    #[test]
+    fn quick_settings_cycles_layout_and_toggles_theme() {
+        let mut cfg = Config::default();
+        let mut ctrl = BarController::new();
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleBarLayout));
+        assert_eq!(cfg.bar.layout, BarLayout::FullWidth);
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleBarLayout));
+        assert_eq!(cfg.bar.layout, BarLayout::LeftAligned);
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleTheme));
+        assert_eq!(cfg.theme, ThemeMode::Light);
+    }
+
+    #[test]
+    fn search_keyboard_input_updates_query_and_selection() {
+        let mut cfg = Config::default();
+        let mut ctrl = BarController::new();
+        assert!(!ctrl.on_char('a'));
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::StartHub));
+        assert!(ctrl.wants_keyboard());
+        assert!(ctrl.on_char('t'));
+        assert!(ctrl.on_char('m'));
+        assert_eq!(ctrl.search_query, "tm");
+        assert!(ctrl.on_arrow(true, 4));
+        assert_eq!(ctrl.search_selected, 1);
+        assert!(ctrl.on_backspace());
+        assert_eq!(ctrl.search_query, "t");
+    }
+
+    #[test]
+    fn focus_timer_ticks_and_formats_pill_text() {
+        let mut cfg = Config::default();
+        let mut ctrl = BarController::new();
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::StartFocusTimer(2)));
+        assert_eq!(ctrl.format_timer().as_deref(), Some("Focus 00:02"));
+        assert!(ctrl.on_tick_1s());
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::TogglePauseTimer));
+        assert!(!ctrl.on_tick_1s());
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::TogglePauseTimer));
+        assert!(ctrl.on_tick_1s());
+        assert_eq!(ctrl.format_timer(), None);
+    }
+
+    #[test]
+    fn fullscreen_snapshot_hides_scene() {
+        let cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.fullscreen = true;
+        let scene = BarController::new().build_scene(&cfg, &m, &snap);
+        assert!(!scene.visible);
+    }
+
+    #[test]
+    fn explorer_this_pc_renders_drive_tiles_and_hits_drive() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.explorer_path = "::ThisPC".to_string();
+        snap.drives = vec![DriveInfo {
+            root: std::path::PathBuf::from(r"C:\"),
+            letter: "C".to_string(),
+            label: "Windows".to_string(),
+            kind: DriveKind::Fixed,
+            total_bytes: 500 * 1_073_741_824,
+            free_bytes: 180 * 1_073_741_824,
+        }];
+        let mut ctrl = BarController::new();
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::ExplorerPanel));
+        let scene = ctrl.build_scene(&cfg, &m, &snap);
+        let panel = scene.panel.as_ref().expect("explorer panel should open");
+        assert_eq!(panel.title, "This PC");
+        assert_eq!(panel.tiles.len(), 1);
+        assert!(panel.tiles[0].usage_ratio.is_some());
+        let hit = scene
+            .hit_test(panel.tiles[0].spec.rect.center())
+            .expect("drive hit");
+        assert_eq!(hit.1, BarAction::OpenExplorerEntry(r"C:\".to_string()));
+    }
+
+    #[test]
+    fn auto_hide_collapses_to_round_side_orb_when_app_open_and_expands_on_click() {
+        let mut cfg = Config::default();
+        assert!(cfg.bar.auto_hide);
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.has_open_app = true;
+
+        let mut ctrl = BarController::new();
+        let orb_scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert!(orb_scene.visible);
+        assert_eq!(orb_scene.islands.len(), 1);
+        let orb = &orb_scene.islands[0];
+        assert_eq!(orb.spec.rect.w, 44.0);
+        assert_eq!(orb.spec.rect.h, 44.0);
+        assert_eq!(orb.spec.radius, 22.0);
+        assert_eq!(orb.spec.smoothing, 0.0);
+        assert!(orb.spec.rect.x > m.work_area.center().x);
+
+        let hit = orb_scene.hit_test(orb.spec.rect.center()).expect("orb hit");
+        assert_eq!(hit.1, BarAction::ExpandFromOrb);
+        assert!(ctrl.apply_local_action(&mut cfg, &hit.1));
+        let expanded_scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert_eq!(expanded_scene.islands.len(), 7);
+
+        snap.has_open_app = false;
+        ctrl.sync_window_activity(&snap);
+        let desktop_scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert_eq!(desktop_scene.islands.len(), 7);
+    }
+
+    #[test]
+    fn intelligence_center_toggles_startup_view_and_dispatches_optimize() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.startup_items = vec![
+            (
+                "Steam".to_string(),
+                "Optional · Safe to disable".to_string(),
+                2,
+                false,
+            ),
+            ("RedemptionShell".to_string(), "Keep enabled".to_string(), 1, true),
+        ];
+        snap.startup_optional_count = 1;
+
+        let mut ctrl = BarController::new();
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::SystemMonitor));
+        let proc_scene = ctrl.build_scene(&cfg, &m, &snap);
+        let panel = proc_scene.panel.as_ref().expect("intelligence center open");
+        assert_eq!(panel.title, "System Intelligence Center");
+        assert_eq!(panel.spec.rect.w, 620.0);
+        assert_eq!(panel.buttons.len(), 5);
+        let btn_y = panel.buttons[0].spec.rect.y;
+        assert!(panel.buttons.iter().all(|b| (b.spec.rect.y - btn_y).abs() < 0.01));
+
+        let opt_hit = proc_scene
+            .hit_test(panel.buttons[2].spec.rect.center())
+            .expect("optimize button hit");
+        assert_eq!(opt_hit.1, BarAction::OptimizeSystemSafe);
+
+        let explain_hit = proc_scene
+            .hit_test(panel.buttons[3].spec.rect.center())
+            .expect("explain button hit");
+        assert_eq!(explain_hit.1, BarAction::ExplainLatestAlert);
+
+        let startup_hit = proc_scene
+            .hit_test(panel.buttons[1].spec.rect.center())
+            .expect("startup button hit");
+        assert_eq!(startup_hit.1, BarAction::ToggleTaskMgrView);
+        assert!(ctrl.apply_local_action(&mut cfg, &startup_hit.1));
+
+        let startup_scene = ctrl.build_scene(&cfg, &m, &snap);
+        let spanel = startup_scene.panel.as_ref().expect("startup panel open");
+        assert_eq!(spanel.rows.len(), 2);
+        assert_eq!(spanel.buttons.len(), 4);
+        let disable_hit = startup_scene
+            .hit_test(spanel.rows[0].spec.rect.center())
+            .expect("startup row hit");
+        assert_eq!(disable_hit.1, BarAction::DisableStartupApp("Steam".to_string()));
+    }
+}

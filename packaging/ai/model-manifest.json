@@ -1,0 +1,12 @@
+{
+  "model_repo": "ggml-org/Qwen3-1.7B-GGUF",
+  "model_file": "Qwen3-1.7B-Q4_K_M.gguf",
+  "model_license": "apache-2.0",
+  "model_bytes": 1282439264,
+  "model_sha256": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5",
+  "runtime_repo": "ggml-org/llama.cpp",
+  "runtime_tag": "b13735",
+  "runtime_asset": "llama-b13735-bin-win-vulkan-x64.zip",
+  "runtime_sha256": "846bee5b71f06f9b371939bba1d1abcda13944891eb5d7abe24ca66ba386514e",
+  "verified": true
+}

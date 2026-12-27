@@ -1,0 +1,13 @@
+/target
+*.pdb
+*.log
+*.msix
+*.msixbundle
+*.appx
+*.gguf
+*.bgra
+*.exe
+*.zip
+.vs/
+.vscode/
+*.tmp.*

@@ -1,0 +1,127 @@
+<p align="center">
+  <img src="packaging/assets/redemption-logo.svg" width="96" height="96" alt="Redemption 2.0 Fire-with-X logo" />
+</p>
+
+<h1 align="center">Redemption 2.0</h1>
+
+<p align="center">
+  <strong>Liquid-glass squircle Windows 11 shell built in safe Rust — with an isolated deterministic system watcher and optional local Qwen3-1.7B AI alert explainer.</strong>
+</p>
+
+<p align="center">
+  <a href="https://darkghost46.github.io/redemption-2.0/"><strong>Live Landing Page</strong></a> ·
+  <a href="https://github.com/DARKGHOST46/redemption-2.0/releases/tag/v2.0.0"><strong>Download v2.0.0</strong></a> ·
+  <a href="ARCHITECTURE.md"><strong>Architecture</strong></a> ·
+  <a href="packaging/SECURITY_AND_DEFENDER.md"><strong>Security &amp; Defender</strong></a>
+</p>
+
+<p align="center">
+  <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-Edition%202024-orange?logo=rust" />
+  <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11%20x64-0078D4?logo=windows" />
+  <img alt="Unsafe Guard" src="https://img.shields.io/badge/Upper%20Crates-forbid(unsafe__code)-2ea043" />
+  <img alt="Local AI" src="https://img.shields.io/badge/Local%20AI-Qwen3--1.7B%20Q4__K__M-ff7315" />
+  <img alt="License" src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-blue" />
+</p>
+
+---
+
+## Visual UI Gallery
+
+All previews below are exported directly from Redemption 2.0's real Direct2D/DirectWrite GPU renderer (`Redemption.exe --export-previews`).
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/preview-intelligence.png" alt="System Intelligence Center with Qwen3-1.7B AI" /><br />
+      <sub><strong>System Intelligence Center + Qwen3 AI</strong> — live CPU/RAM sparklines, Impact scores, leak/spike detection, Startup Audit, Smart Optimize &amp; Explain AI.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/preview-explorer.png" alt="This PC File Explorer" /><br />
+      <sub><strong>This PC File Explorer</strong> — Windows Explorer-style drive cards with capacity bars (turns red ≥ 88%) and quick folders.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/preview-tray.png" alt="System Tray and Quick Settings" /><br />
+      <sub><strong>System Tray &amp; Quick Settings</strong> — miniature overflow, Wi-Fi &amp; Bluetooth icons, running apps, Dark/Light &amp; Replace Taskbar toggle.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/preview-orb.png" alt="44x44 Auto-Collapse Fire-with-X Orb" /><br />
+      <sub><strong>Auto-Collapse 44×44 Fire-with-X Orb</strong> — glides to the edge whenever an app is open so immersive work stays unobstructed.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Key Features
+
+- **8-Stage Physically Inspired Thick Glass:** Dual-layer SDF shadow, underside thickness bevel lip, 3-stop tint over Windows 11 `HostBackdrop + GaussianBlur(24) + Saturation`, internal ambient occlusion, caustic top sheen, chromatic edge dispersion glint, anti-banding micro-grain, and machined triple-rim specular bevel. Renders offscreen in **~9.3 ms** on hardware DirectComposition.
+- **Auto-Collapsing Fire-with-X Side Orb:** With `auto_hide` enabled, opening apps smoothly clears the bottom strip and reveals a crisp `44 × 44` circular logo orb. Click to expand the 7-island bar anytime.
+- **System Tray (`^`, Wi-Fi, Bluetooth):** Clean miniature Direct2D status icons opening live running app controls plus allowlisted `ms-settings:network-wifi` and `ms-settings:bluetooth` actions.
+- **Windows Explorer-Style `::ThisPC`:** Front view starts at live drives (`C:`, `D:`, `E:`, removable drives) with capacity bars, quick folders, and a paginated 4×3 visual tile grid backed by `IFileOperation`.
+- **System Intelligence Center:** Impact scoring (`0..=100`), CPU/RAM spike explanations, sustained memory-leak watch (`≥ 4` strictly climbing samples, `+24 MiB`), HKCU Startup App analyzer with backed-up safe disable, risk tiers (`Safe` / `Caution` / `Protected`), and one-click **Smart Optimize** (`%LOCALAPPDATA%\Temp` stale files > 24h, never auto-kills critical services).
+- **Local-First Weather & Keyboard-First Search:** Offline cached weather (`weather.json`) with opt-in TLS `WinHTTP` refresh to Open-Meteo, plus fuzzy Start Menu launcher with built-in inline calculator and direct **Redemption Qwen3 AI** command.
+- **Portable & Defender-Safe:** Runs directly with zero installer (`Redemption-2.0.exe`, **~1.6 MB** stripped, zero packers/UPX), optional **Run with Windows** checkmark (`HKCU\...\Run\RedemptionShell`), and panic/drop-safe automatic native taskbar restoration (`--restore`).
+
+---
+
+## Strict Architecture: Independent Watcher vs. Local Qwen3 AI
+
+Redemption 2.0 enforces strict module boundaries across **10 Rust crates** using `IsolatedState<T>` containers and a schema-validated `MessageBus<BarAction>` (`BUS_SCHEMA_VERSION = 1`). No upper UI crate contains `unsafe` code (`#![forbid(unsafe_code)]`).
+
+```text
+┌──────────────────────────────┐       bounded queue (128 max)       ┌───────────────────────────────┐
+│  ModuleId::TaskManager       │  ───────────────────────────────►  │  ModuleId::Assistant          │
+│  Deterministic Rust Watcher  │   + 512 KiB rotating JSONL journal  │  Local Qwen3-1.7B Explainer   │
+│  • Always watching (10s/1s)  │     (%LOCALAPPDATA%\Redemption\     │  • 127.0.0.1:18421 loopback   │
+│  • Spikes, leaks, hogs       │      alert-journal.jsonl)           │  • On-demand (--ctx 1024)     │
+│  • Startup & path safety     │                                     │  • Auto-unloads after 120s    │
+└──────────────────────────────┘                                     └───────────────────────────────┘
+```
+
+- **Observation never depends on AI availability:** Even if the LLM is uninstalled, unloaded, crashed, or unresponsive, the Rust telemetry watcher keeps observing, detecting, warning, and persisting events to `alert-journal.jsonl`.
+- **No real-time retraining:** `Qwen3-1.7B` (`Q4_K_M`, dense 1.7B model, Apache-2.0) **interprets and explains** alerts already detected by Rust using `/no_think` and `max_tokens = 120`. Because it is dense (not MoE), efficiency comes from **on-demand startup** and **120s idle auto-unload (`0 MB` idle RAM/VRAM)**.
+- **Transparent telemetry status:** Live today — **CPU, RAM, per-PID paths, spikes, sustained RAM climbs, drives, and HKCU startup apps**. Queued next — live **DXGI/PDH GPU, disk, and network** counters, resource budgets, and stutter correlation timelines.
+
+---
+
+## Quick Start (Portable + Local Qwen3 AI)
+
+1. Download **`Redemption-2.0.exe`** (and optionally `redemption-llama-vulkan-trimmed-b13735.zip` + `setup-ai.ps1`) from **[Releases → v2.0.0](https://github.com/DARKGHOST46/redemption-2.0/releases/tag/v2.0.0)**.
+2. Run **`Redemption-2.0.exe`** directly — the shell replaces the taskbar safely (restores automatically on exit/crash), or pass `--try` for side-by-side mode.
+3. To enable offline **Qwen3-1.7B AI** alert explanations (stored externally under `%LOCALAPPDATA%\Redemption\ai\` so the `.exe` stays tiny):
+
+```powershell
+# Downloads & SHA-256 verifies llama.cpp b13735 Vulkan (trimmed to 62 MB) + Qwen3-1.7B Q4_K_M (1.28 GB, Apache-2.0)
+powershell -ExecutionPolicy Bypass -File .\packaging\setup-ai.ps1
+.\Redemption-2.0.exe --ai-status
+```
+
+### Build from Source
+
+```powershell
+git clone https://github.com/DARKGHOST46/redemption-2.0.git
+cd redemption-2.0
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release -p velvet-shell-host --bin Redemption
+```
+
+## CLI Flags
+
+| Flag | Description |
+| --- | --- |
+| *(none)* / `--replace` | Replace Windows taskbar with Redemption 2.0 (auto-restores on exit/panic) |
+| `--try [--duration secs]` | Safe side-by-side mode beside Windows taskbar |
+| `--taskmgr` / `--explorer` / `--search` / `--weather` | Open directly to that squircle panel |
+| `--ai-status` | Verify installed `Qwen3-1.7B-Q4_K_M.gguf` + `llama-server.exe` status & pinned SHA-256 |
+| `--probe` | Inspect monitors, windows, drives, DPAPI, backdrop mode, and Direct2D render time |
+| `--export-previews <dir>` | Render real Direct2D/DirectWrite BGRA UI previews |
+| `--restore` | Restore native Windows taskbar visibility |
+| `--self-check` | Verify pure domain crates offline |
+
+## Licenses
+
+Redemption 2.0 is dual-licensed under **MIT OR Apache-2.0** ([LICENSE](LICENSE)). Third-party AI runtime & model licenses are documented in [packaging/ai/THIRD_PARTY_LICENSES.md](packaging/ai/THIRD_PARTY_LICENSES.md).

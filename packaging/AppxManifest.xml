@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Optional MSIX Sparse Package manifest granting clean Windows 11 package identity
+     for event-driven WinRT UserNotificationListener (zero polling / zero wpndatabase.db scraping). -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 rescap">
+  <Identity Name="RedemptionShell.Desktop" Publisher="CN=Redemption" Version="2.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Redemption 2.0</DisplayName>
+    <PublisherDisplayName>Redemption 2.0</PublisherDisplayName>
+    <Description>Lightweight Windows 11 squircle liquid-glass shell suite</Description>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26200.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <uap:Capability Name="userNotificationListener" />
+  </Capabilities>
+  <Applications>
+    <Application Id="RedemptionApp" Executable="Redemption.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements DisplayName="Redemption 2.0" Description="Squircle liquid-glass Windows 11 shell" BackgroundColor="transparent" />
+    </Application>
+  </Applications>
+</Package>

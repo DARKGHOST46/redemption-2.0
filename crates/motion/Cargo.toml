@@ -1,0 +1,12 @@
+[package]
+name = "velvet-motion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+velvet-core.workspace = true
+
+[lints]
+workspace = true

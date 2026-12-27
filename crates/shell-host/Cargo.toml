@@ -1,0 +1,26 @@
+[package]
+name = "velvet-shell-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "Redemption"
+path = "src/main.rs"
+
+[dependencies]
+velvet-core.workspace = true
+velvet-motion.workspace = true
+velvet-glass.workspace = true
+velvet-platform.workspace = true
+velvet-ui-bar.workspace = true
+velvet-search.workspace = true
+velvet-taskmgr.workspace = true
+velvet-explorer.workspace = true
+velvet-weather.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
