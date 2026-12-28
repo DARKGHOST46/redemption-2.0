@@ -397,10 +397,10 @@
     </div>
 
     <div class="metrics">
-      <div class="metric glass"><div class="val">1.96 MiB</div><div class="lbl">Portable stripped binary</div></div>
-      <div class="metric glass"><div class="val">~9.4 ms</div><div class="lbl">8-stage Direct2D glass render</div></div>
+      <div class="metric glass"><div class="val">2.02 MiB</div><div class="lbl">Portable stripped binary</div></div>
+      <div class="metric glass"><div class="val">~10.2 ms</div><div class="lbl">8-stage Direct2D glass render</div></div>
       <div class="metric glass"><div class="val">10 crates</div><div class="lbl">Isolated Rust workspace</div></div>
-      <div class="metric glass"><div class="val">78 tests</div><div class="lbl">0 clippy warnings</div></div>
+      <div class="metric glass"><div class="val">82 tests</div><div class="lbl">0 clippy warnings</div></div>
       <div class="metric glass"><div class="val">0 MB</div><div class="lbl">Idle AI RAM / VRAM</div></div>
     </div>
 
@@ -426,7 +426,8 @@
       <p class="sub">Actual frames rendered straight from Redemption 2.0's Direct2D + DirectWrite GPU pipeline — no mockups.</p>
       <div class="showcase glass">
         <div class="tabs" role="tablist">
-          <button class="tab-btn active" data-img="assets/preview-mostate.png" data-title="MoState™ Top-Center Dynamic Island" data-desc="Mini Fire-with-X logo + glowing bar, live YouTube/Spotify/Media tracking via Windows SMTC with inline Prev / Pause / Next controls, synthesized Whoosh SFX, Quick Settings option toggles, and smart auto-hide when an app is open with no background playback.">MoState™ Island</button>
+          <button class="tab-btn active" data-img="assets/preview-all-apps.png" data-title="Fire-with-A All Apps (A–Z) + Zing SFX" data-desc="Universal Windows app drawer merging FOLDERID_AppsFolder (Windows &amp; Store/MSIX), Start Menu shortcuts, and Registry App Paths — sorted strictly A–Z with real native/Store icons, live type-to-filter search, pagination, and pure-Rust synthesized Zing SFX.">All Apps (A–Z)</button>
+          <button class="tab-btn" data-img="assets/preview-mostate.png" data-title="MoState™ Top-Center Dynamic Island" data-desc="Mini Fire-with-X logo + glowing bar, live YouTube/Spotify/Media tracking via Windows SMTC with inline Prev / Pause / Next controls, synthesized Whoosh SFX, Quick Settings option toggles, and smart auto-hide when an app is open with no background playback.">MoState™ Island</button>
           <button class="tab-btn" data-img="assets/preview-qwen-chat.png" data-title="Direct Qwen3 Windows Help Bot" data-desc="Dedicated 48&times;48 Fire-with-Q button opens offline multi-turn chat backed by a deterministic Rust intent router. Locate Steam/apps, open files &amp; pictures in Windows viewer, read/write text files, and create/read/modify Word .docx docs immediately with zero prompt (Qwen3-1.7B is text-only; secrets, raw shells, executables &amp; OS writes stay hard-blocked).">Qwen3 Help Bot</button>
           <button class="tab-btn" data-img="assets/preview-wifi.png" data-title="Live Connected Wi-Fi &amp; Bluetooth Flyouts" data-desc="Shows your currently connected network/device first alongside all actively detected nearby Wi-Fi networks &amp; Bluetooth devices via Win32 inquiry scan — no unrelated saved-profile dump.">Inline Wi-Fi &amp; BT</button>
           <button class="tab-btn" data-img="assets/preview-intelligence.png" data-title="System Intelligence Center + Qwen3 AI" data-desc="Live CPU &amp; RAM sparklines, composite Impact scores (S0–S100), sustained memory-leak detection, Startup Audit, Optimize, and on-demand Explain AI.">Intelligence Center</button>
@@ -435,10 +436,10 @@
           <button class="tab-btn" data-img="assets/preview-orb.png" data-title="44&times;44 Auto-Collapse Fire-with-X Orb" data-desc="Clears the bottom bar completely whenever an app is open (and hides MoState™ unless background media is playing) and glides to a sleek circular Fire-with-X trigger on the right edge.">44&times;44 Side Orb</button>
         </div>
         <div class="frame">
-          <img id="showcase-img" src="assets/preview-mostate.png" alt="Redemption 2.0 MoState™ Dynamic Island UI preview" />
+          <img id="showcase-img" src="assets/preview-all-apps.png" alt="Redemption 2.0 Fire-with-A All Apps (A–Z) drawer UI preview" />
           <div class="caption">
-            <strong id="showcase-title">MoState™ Top-Center Dynamic Island</strong> —
-            <span id="showcase-desc">Mini Fire-with-X logo + glowing bar, live YouTube/Spotify/Media tracking via Windows SMTC with inline Prev / Pause / Next controls, synthesized Whoosh SFX, Quick Settings option toggles, and smart auto-hide when an app is open with no background playback.</span>
+            <strong id="showcase-title">Fire-with-A All Apps (A–Z) + Zing SFX</strong> —
+            <span id="showcase-desc">Universal Windows app drawer merging FOLDERID_AppsFolder (Windows &amp; Store/MSIX), Start Menu shortcuts, and Registry App Paths — sorted strictly A–Z with real native/Store icons, live type-to-filter search, pagination, and pure-Rust synthesized Zing SFX.</span>
           </div>
         </div>
       </div>
@@ -448,6 +449,7 @@
       <h2>Engineered Beyond a Skin</h2>
       <p class="sub">Every shell subsystem owns its state, models, UI, and lifecycle behind versioned typed messages.</p>
       <div class="grid">
+        <div class="card glass"><h3>Fire-with-A All Apps (A–Z)</h3><p>Universal installed-app drawer across any Windows PC merging Windows, Microsoft Store, and Desktop apps sorted A–Z, with lazy real icons, live search, pagination, and synthesized Zing SFX.</p></div>
         <div class="card glass"><h3>MoState™ Dynamic Island</h3><p>Top-center obsidian capsule with mini Fire-with-X logo, live YouTube/Spotify SMTC controls, pure-Rust synthesized Whoosh SFX, Quick Settings option toggles, and smart hide when apps are open with no background playback.</p></div>
         <div class="card glass"><h3>8-Stage Liquid Glass</h3><p>Dual-layer SDF shadow, underside thickness lip, HostBackdrop Gaussian blur, internal AO, caustic sheen, chromatic glint, micro-grain, and machined triple-rim bevel.</p></div>
         <div class="card glass"><h3>Auto-Hide Fire Orb</h3><p>Collapses cleanly to a 44&times;44 circle showing only the Fire-with-X emblem when apps are active so full-screen productivity stays spotless.</p></div>
@@ -504,7 +506,7 @@
           <h2 style="margin:0;font-size:1.35rem;">Active Beta — More Coming</h2>
         </div>
         <p style="margin:0;color:var(--muted);font-size:0.94rem;">
-          Redemption 2.0 is a working beta release, not the final product. Latest additions: <strong>icon-only running software dock</strong> (real Windows icons for Chrome, VS Code, Terminal, Steam &amp; more), <strong>futuristic vector icon controls</strong>, <strong>MoState™</strong> top-center Dynamic Island (mini Fire-with-X logo, YouTube/Spotify SMTC controls, synthesized Whoosh SFX &amp; smart auto-hide), GPU <strong>ping ripple animations + crystalline ping SFX</strong>, live connected/detected Wi-Fi &amp; Bluetooth flyouts, direct Qwen3 Help Bot file/Steam/picture-open/text &amp; <strong>Word <code>.docx</code></strong> tools, and our 1080p 60fps trailer. Next queued: live DXGI/PDH GPU, disk &amp; network collectors, per-app resource budgets, stutter correlation timelines, and Authenticode release signing.
+          Redemption 2.0 is a working beta release, not the final product. Latest additions: <strong>Fire-with-A All Apps (A–Z) drawer</strong> (universal Windows/Store/Desktop discovery with real icons, live filter &amp; <strong>Zing SFX</strong>), <strong>icon-only running software dock</strong> (real Windows icons for Chrome, VS Code, Terminal, Steam &amp; more), <strong>futuristic vector icon controls</strong>, <strong>MoState™</strong> top-center Dynamic Island (mini Fire-with-X logo, YouTube/Spotify SMTC controls, synthesized Whoosh SFX &amp; smart auto-hide), GPU <strong>ping ripple animations + crystalline ping SFX</strong>, live connected/detected Wi-Fi &amp; Bluetooth flyouts, direct Qwen3 Help Bot file/Steam/picture-open/text &amp; <strong>Word <code>.docx</code></strong> tools, and our 1080p 60fps trailer. Next queued: live DXGI/PDH GPU, disk &amp; network collectors, per-app resource budgets, stutter correlation timelines, and Authenticode release signing.
         </p>
       </div>
     </section>

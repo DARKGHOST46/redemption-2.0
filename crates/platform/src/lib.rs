@@ -19,12 +19,13 @@ pub mod win;
 pub use win::{
     BluetoothDeviceEntry, DiscoveredApp, MediaCommand, MediaMonitor, SingleInstanceGuard, WifiNetwork,
     WindowsPlatform, acquire_single_instance, autostart_enabled, classify_media_source, connect_wifi_ssid,
-    current_wifi_connection, disable_user_startup_app, discover_start_menu_apps,
-    ensure_explorer_taskbar_hidden, explorer_taskbar_hidden, extract_window_icon, foreground_window_id,
-    hide_explorer_taskbar, http_get_loopback, http_post_loopback, https_get, init_process_dpi,
-    list_bluetooth_devices, list_bluetooth_devices_ex, list_user_startup_apps, list_wifi_networks,
-    local_clock_strings, open_https_url, open_path, open_settings_uri, optimize_safe_temp, play_ping_sound,
-    play_whoosh_sound, restore_explorer_taskbar, set_autostart, upgrade_browser_youtube,
+    current_wifi_connection, disable_user_startup_app, discover_all_installed_apps, discover_start_menu_apps,
+    ensure_explorer_taskbar_hidden, explorer_taskbar_hidden, extract_shell_app_icon, extract_window_icon,
+    foreground_window_id, hide_explorer_taskbar, http_get_loopback, http_post_loopback, https_get,
+    init_process_dpi, launch_installed_app, list_bluetooth_devices, list_bluetooth_devices_ex,
+    list_user_startup_apps, list_wifi_networks, local_clock_strings, open_https_url, open_path,
+    open_settings_uri, optimize_safe_temp, play_ping_sound, play_whoosh_sound, play_zing_sound,
+    restore_explorer_taskbar, set_autostart, upgrade_browser_youtube,
 };
 
 #[cfg(not(windows))]
@@ -152,7 +153,25 @@ pub fn upgrade_browser_youtube(_info: &mut velvet_core::models::MediaSessionInfo
 pub fn play_whoosh_sound() {}
 
 #[cfg(not(windows))]
+pub fn extract_shell_app_icon(_launch_target: &str) -> Option<velvet_core::models::IconBitmap> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn discover_all_installed_apps() -> Vec<velvet_core::models::InstalledApp> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+pub fn launch_installed_app(_target: &str) -> Result<(), PlatformError> {
+    Ok(())
+}
+
+#[cfg(not(windows))]
 pub fn play_ping_sound() {}
+
+#[cfg(not(windows))]
+pub fn play_zing_sound() {}
 
 #[derive(Debug, Error)]
 pub enum PlatformError {

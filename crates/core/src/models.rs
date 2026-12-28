@@ -38,6 +38,7 @@ pub struct WindowSummary {
 pub enum BarIslandKind {
     Start,
     AiChat,
+    AllApps,
     Apps,
     Pill,
     Weather,
@@ -45,6 +46,15 @@ pub enum BarIslandKind {
     QuickSettings,
     Clock,
     MoState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledApp {
+    pub name: String,
+    /// Either `"shell:AppsFolder\\<AUMID>"` or a local `.lnk`/`.exe` path.
+    pub launch_target: String,
+    /// Short category badge: `"Windows"`, `"Store"`, or `"Desktop"`.
+    pub source: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

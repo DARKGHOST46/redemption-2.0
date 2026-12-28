@@ -219,6 +219,7 @@ mod tests {
                         subtitle: "184.2 GB free of 476.9 GB".to_string(),
                         ext_badge: "C:".to_string(),
                         usage_ratio: Some(0.61),
+                        icon: None,
                         hovered: true,
                         pressed: false,
                     },
@@ -229,6 +230,7 @@ mod tests {
                         subtitle: "Folder".to_string(),
                         ext_badge: String::new(),
                         usage_ratio: None,
+                        icon: None,
                         hovered: false,
                         pressed: false,
                     },
@@ -239,6 +241,7 @@ mod tests {
                         subtitle: "2.4 MB".to_string(),
                         ext_badge: "PNG".to_string(),
                         usage_ratio: None,
+                        icon: None,
                         hovered: false,
                         pressed: false,
                     },
@@ -253,6 +256,46 @@ mod tests {
         let alpha_at = |x: usize, y: usize| bgra[(y * 660 + x) * 4 + 3];
         assert!(alpha_at(160, 130) > 80, "drive card should be visibly painted");
         assert!(alpha_at(105, 236) > 80, "folder tile should be visibly painted");
+        device.trim_idle_resources();
+    }
+
+    #[test]
+    fn all_apps_fire_a_emblem_renders_cleanly() {
+        let device = GlassDevice::new(false).expect("create GlassDevice");
+        let palette = GlassPalette::default();
+        let scene = GlassScene {
+            visible: true,
+            cards: vec![GlassCardView {
+                id: 3,
+                spec: SquircleSpec::new(Rect::new(20.0, 20.0, 48.0, 48.0), 20.0, 0.72),
+                glyph: GlassGlyph::AllAppsFire,
+                primary: String::new(),
+                secondary: String::new(),
+                hovered: false,
+                pressed: false,
+                active: false,
+                accent_dot: false,
+                chips: Vec::new(),
+            }],
+            panel: None,
+        };
+        let bgra = device
+            .render_scene_offscreen_bgra(88, 88, 1.0, &scene, &palette)
+            .expect("render Fire-with-A logo scene");
+        let mut warm_pixels = 0usize;
+        for y in 30..58 {
+            for x in 32..56 {
+                let i = (y * 88 + x) * 4;
+                let (b, r, a) = (bgra[i], bgra[i + 2], bgra[i + 3]);
+                if a > 200 && r > 180 && r > b.saturating_add(40) {
+                    warm_pixels += 1;
+                }
+            }
+        }
+        assert!(
+            warm_pixels > 20,
+            "expected fiery AllAppsFire pixels, found {warm_pixels}"
+        );
         device.trim_idle_resources();
     }
 }

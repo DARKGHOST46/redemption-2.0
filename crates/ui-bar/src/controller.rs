@@ -6,8 +6,8 @@ use crate::{BarLayoutEngine, PillState};
 use velvet_core::color::ThemeMode;
 use velvet_core::config::{BarLayout, Config, Edge};
 use velvet_core::models::{
-    BarIslandKind, DriveInfo, DriveKind, FileEntry, MediaSessionInfo, MediaSourceKind, MonitorInfo,
-    ProcessSample, SearchItem, SystemSnapshot, WindowSummary,
+    BarIslandKind, DriveInfo, DriveKind, FileEntry, InstalledApp, MediaSessionInfo, MediaSourceKind,
+    MonitorInfo, ProcessSample, SearchItem, SystemSnapshot, WindowSummary,
 };
 use velvet_core::squircle::{Point, Rect, SquircleSpec};
 
@@ -16,6 +16,7 @@ pub enum OpenPanel {
     PillHome,
     StartHub,
     AiChat,
+    AllApps,
     WeatherCard,
     SystemMonitor,
     ExplorerPanel,
@@ -38,6 +39,10 @@ pub enum BarAction {
     ActivateWindow(u64),
     MinimizeWindow(u64),
     LaunchSearchItem(String),
+    LaunchInstalledApp(String),
+    AppsPrevPage,
+    AppsNextPage,
+    ClearAppsFilter,
     TerminateProcess(u32),
     CycleTaskSort,
     ToggleTaskMgrView,
@@ -107,6 +112,8 @@ pub enum ButtonIcon {
 pub struct BarSnapshot {
     pub windows: Vec<WindowSummary>,
     pub window_icons: Vec<(u64, std::sync::Arc<velvet_core::models::IconBitmap>)>,
+    pub installed_apps: Vec<InstalledApp>,
+    pub app_icons: Vec<(String, std::sync::Arc<velvet_core::models::IconBitmap>)>,
     pub system: SystemSnapshot,
     pub process_count: usize,
     pub top_processes: Vec<(ProcessSample, bool)>,
@@ -232,6 +239,7 @@ pub struct PanelTile {
     pub subtitle: String,
     pub ext_badge: String,
     pub usage_ratio: Option<f32>,
+    pub icon: Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
     pub hovered: bool,
     pub pressed: bool,
     pub action: BarAction,
@@ -346,6 +354,8 @@ pub struct BarController {
     pub active_window_id: Option<u64>,
     pub search_query: String,
     pub search_selected: usize,
+    pub apps_filter: String,
+    pub apps_page: usize,
     pub chat_input: String,
     pub task_sort_mode: u8,
     pub taskmgr_show_startup: bool,
@@ -363,7 +373,10 @@ impl BarController {
     }
 
     pub fn wants_keyboard(&self) -> bool {
-        matches!(self.active_panel, Some(OpenPanel::StartHub | OpenPanel::AiChat))
+        matches!(
+            self.active_panel,
+            Some(OpenPanel::StartHub | OpenPanel::AiChat | OpenPanel::AllApps)
+        )
     }
 
     pub fn on_pointer_move(&mut self, scene: &BarScene, pt: Point) -> bool {
@@ -483,6 +496,14 @@ impl BarController {
                 self.chat_input.push(ch);
                 true
             }
+            Some(OpenPanel::AllApps) => {
+                if self.apps_filter.chars().count() >= 48 {
+                    return false;
+                }
+                self.apps_filter.push(ch);
+                self.apps_page = 0;
+                true
+            }
             _ => false,
         }
     }
@@ -497,6 +518,13 @@ impl BarController {
                 popped
             }
             Some(OpenPanel::AiChat) => self.chat_input.pop().is_some(),
+            Some(OpenPanel::AllApps) => {
+                let popped = self.apps_filter.pop().is_some();
+                if popped {
+                    self.apps_page = 0;
+                }
+                popped
+            }
             _ => false,
         }
     }
@@ -545,7 +573,24 @@ impl BarController {
                 if self.active_panel == Some(OpenPanel::QuickSettings) {
                     self.tray_subview = TraySubview::Overview;
                 }
+                if self.active_panel == Some(OpenPanel::AllApps) {
+                    self.apps_page = 0;
+                }
                 true
+            }
+            BarAction::AppsPrevPage => {
+                self.apps_page = self.apps_page.saturating_sub(1);
+                true
+            }
+            BarAction::AppsNextPage => {
+                self.apps_page = self.apps_page.saturating_add(1);
+                true
+            }
+            BarAction::ClearAppsFilter => {
+                let had = !self.apps_filter.is_empty() || self.apps_page != 0;
+                self.apps_filter.clear();
+                self.apps_page = 0;
+                had
             }
             BarAction::OpenTraySubview(view) => {
                 self.tray_subview = *view;
@@ -718,6 +763,7 @@ impl BarController {
             let (primary_text, secondary_text, accent_dot, chips) = match kind {
                 BarIslandKind::Start => (String::new(), String::new(), false, Vec::new()),
                 BarIslandKind::AiChat => (String::new(), String::new(), snapshot.ai_ready, Vec::new()),
+                BarIslandKind::AllApps => (String::new(), String::new(), false, Vec::new()),
                 BarIslandKind::Apps => {
                     let chips = build_window_chips(
                         spec,
@@ -940,7 +986,7 @@ impl BarController {
         ram_pct: f32,
     ) -> FloatingPanel {
         let panel_w = match kind {
-            OpenPanel::ExplorerPanel => 760.0_f32,
+            OpenPanel::ExplorerPanel | OpenPanel::AllApps => 760.0_f32,
             OpenPanel::SystemMonitor => 620.0_f32,
             OpenPanel::AiChat => 580.0_f32,
             OpenPanel::MoState => 540.0_f32,
@@ -950,6 +996,7 @@ impl BarController {
         .min((monitor.work_area.w - 24.0).max(240.0));
 
         let panel_h = match kind {
+            OpenPanel::AllApps => 492.0_f32.min((monitor.work_area.h - 76.0).max(340.0)),
             OpenPanel::ExplorerPanel => 476.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
             OpenPanel::SystemMonitor | OpenPanel::AiChat => {
                 456.0_f32.min((monitor.work_area.h - 76.0).max(340.0))
@@ -1238,6 +1285,7 @@ impl BarController {
                             },
                             ext_badge: format!("{}:", d.letter),
                             usage_ratio: Some(usage),
+                            icon: None,
                             hovered: is_hov,
                             pressed: is_press,
                             action,
@@ -1260,6 +1308,7 @@ impl BarController {
                                 subtitle: "Quick Folder".to_string(),
                                 ext_badge: String::new(),
                                 usage_ratio: None,
+                                icon: None,
                                 hovered: is_hov,
                                 pressed: is_press,
                                 action,
@@ -1353,6 +1402,7 @@ impl BarController {
                             subtitle: sub,
                             ext_badge,
                             usage_ratio: None,
+                            icon: None,
                             hovered: is_hov,
                             pressed: is_press,
                             action,
@@ -1760,6 +1810,133 @@ impl BarController {
                     ];
                 }
             },
+            OpenPanel::AllApps => {
+                const PER_PAGE: usize = 12;
+                let pad = 16.0_f32;
+                let inner_w = (spec.rect.w - pad * 2.0).max(160.0);
+                let gap = 10.0_f32;
+                title = "All Apps (A–Z)".to_string();
+                search_query = Some(self.apps_filter.clone());
+
+                let q = self.apps_filter.trim().to_ascii_lowercase();
+                let mut filtered: Vec<&InstalledApp> = snapshot
+                    .installed_apps
+                    .iter()
+                    .filter(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
+                    .collect();
+                filtered.sort_by(|a, b| {
+                    a.name
+                        .to_ascii_lowercase()
+                        .cmp(&b.name.to_ascii_lowercase())
+                        .then_with(|| a.name.cmp(&b.name))
+                });
+
+                let total_items = filtered.len();
+                let total_pages = total_items.div_ceil(PER_PAGE).max(1);
+                let page = self.apps_page.min(total_pages - 1);
+                let page_slice: Vec<&InstalledApp> = filtered
+                    .into_iter()
+                    .skip(page * PER_PAGE)
+                    .take(PER_PAGE)
+                    .collect();
+
+                let first_letter = |name: &str| -> char {
+                    name.chars()
+                        .next()
+                        .filter(|c| c.is_ascii_alphanumeric())
+                        .map_or('#', |c| c.to_ascii_uppercase())
+                };
+                subtitle = if snapshot.installed_apps.is_empty() {
+                    "Indexing installed Windows, Store & Desktop apps…".to_string()
+                } else if total_items == 0 {
+                    format!("No installed apps match '{}'", self.apps_filter.trim())
+                } else {
+                    let lo = first_letter(page_slice[0].name.as_str());
+                    let hi = first_letter(page_slice[page_slice.len() - 1].name.as_str());
+                    let range = if lo == hi {
+                        format!("{lo}")
+                    } else {
+                        format!("{lo}–{hi}")
+                    };
+                    format!(
+                        "{total_items} installed apps · A–Z · Page {}/{total_pages} ({range})",
+                        page + 1
+                    )
+                };
+
+                let cols = 4usize;
+                let tile_w = ((inner_w - gap * (cols - 1) as f32) / cols as f32).max(80.0);
+                let tile_h = 90.0_f32;
+                for (idx, app) in page_slice.into_iter().enumerate() {
+                    let col = idx % cols;
+                    let row = idx / cols;
+                    let tx = spec.rect.x + pad + col as f32 * (tile_w + gap);
+                    let ty = spec.rect.y + 114.0 + row as f32 * (tile_h + gap);
+                    let letter = first_letter(&app.name);
+                    let icon = snapshot
+                        .app_icons
+                        .iter()
+                        .find(|(k, _)| k == &app.launch_target)
+                        .map(|(_, bmp)| bmp.clone());
+                    let action = BarAction::LaunchInstalledApp(app.launch_target.clone());
+                    let is_hov = self.hovered_action.as_ref() == Some(&action);
+                    let is_press = self.pressed_action.as_ref() == Some(&action);
+                    tiles.push(PanelTile {
+                        spec: SquircleSpec::new(Rect::new(tx, ty, tile_w, tile_h), 16.0, 0.70),
+                        kind: TileKind::App,
+                        title: truncate_label(&app.name, 16),
+                        subtitle: format!("{letter} · {}", app.source),
+                        ext_badge: letter.to_string(),
+                        usage_ratio: None,
+                        icon,
+                        hovered: is_hov,
+                        pressed: is_press,
+                        action,
+                    });
+                }
+
+                let mid_btn = if !self.apps_filter.is_empty() {
+                    (
+                        "Clear".to_string(),
+                        "Reset filter".to_string(),
+                        ButtonIcon::None,
+                        true,
+                        BarAction::ClearAppsFilter,
+                    )
+                } else {
+                    (
+                        "This PC".to_string(),
+                        "File Explorer".to_string(),
+                        ButtonIcon::Drives,
+                        false,
+                        BarAction::TogglePanel(OpenPanel::ExplorerPanel),
+                    )
+                };
+                button_defs = vec![
+                    (
+                        String::new(),
+                        String::new(),
+                        ButtonIcon::PagePrev,
+                        page > 0,
+                        BarAction::AppsPrevPage,
+                    ),
+                    (
+                        String::new(),
+                        String::new(),
+                        ButtonIcon::PageNext,
+                        page + 1 < total_pages,
+                        BarAction::AppsNextPage,
+                    ),
+                    mid_btn,
+                    (
+                        String::new(),
+                        String::new(),
+                        ButtonIcon::Close,
+                        false,
+                        BarAction::DismissPanels,
+                    ),
+                ];
+            }
             OpenPanel::WeatherCard => {
                 title = format!("{} · {}", snapshot.weather_city, snapshot.weather_badge);
                 subtitle = snapshot.weather_detail.clone();
@@ -2328,6 +2505,7 @@ fn island_primary_action(kind: BarIslandKind) -> BarAction {
     match kind {
         BarIslandKind::Start => BarAction::TogglePanel(OpenPanel::StartHub),
         BarIslandKind::AiChat => BarAction::TogglePanel(OpenPanel::AiChat),
+        BarIslandKind::AllApps => BarAction::TogglePanel(OpenPanel::AllApps),
         BarIslandKind::Apps => BarAction::DismissPanels,
         BarIslandKind::Pill => BarAction::TogglePanel(OpenPanel::PillHome),
         BarIslandKind::Weather => BarAction::TogglePanel(OpenPanel::WeatherCard),
@@ -2342,6 +2520,7 @@ fn panel_for_island(kind: BarIslandKind) -> Option<OpenPanel> {
     match kind {
         BarIslandKind::Start => Some(OpenPanel::StartHub),
         BarIslandKind::AiChat => Some(OpenPanel::AiChat),
+        BarIslandKind::AllApps => Some(OpenPanel::AllApps),
         BarIslandKind::Apps => None,
         BarIslandKind::Pill => Some(OpenPanel::PillHome),
         BarIslandKind::Weather => Some(OpenPanel::WeatherCard),
@@ -2357,6 +2536,7 @@ fn island_for_panel(panel: OpenPanel) -> BarIslandKind {
         OpenPanel::PillHome => BarIslandKind::Pill,
         OpenPanel::StartHub => BarIslandKind::Start,
         OpenPanel::AiChat => BarIslandKind::AiChat,
+        OpenPanel::AllApps => BarIslandKind::AllApps,
         OpenPanel::WeatherCard => BarIslandKind::Weather,
         OpenPanel::SystemMonitor => BarIslandKind::SystemStats,
         OpenPanel::ExplorerPanel => BarIslandKind::Apps,
@@ -2579,17 +2759,17 @@ mod tests {
         assert_eq!(hit.1, BarAction::ExpandFromOrb);
         assert!(ctrl.apply_local_action(&mut cfg, &hit.1));
         let expanded_scene = ctrl.build_scene(&cfg, &m, &snap);
-        assert_eq!(expanded_scene.islands.len(), 8);
+        assert_eq!(expanded_scene.islands.len(), 9);
 
         // No window open (Desktop) -> MoState™ reappears cleanly at top center.
         snap.has_open_app = false;
         ctrl.sync_window_activity(&snap);
         let desktop_scene = ctrl.build_scene(&cfg, &m, &snap);
-        assert_eq!(desktop_scene.islands.len(), 9);
+        assert_eq!(desktop_scene.islands.len(), 10);
 
         // Option toggle disables MoState™ even on Desktop.
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleMoState));
-        assert_eq!(ctrl.build_scene(&cfg, &m, &snap).islands.len(), 8);
+        assert_eq!(ctrl.build_scene(&cfg, &m, &snap).islands.len(), 9);
     }
 
     #[test]
@@ -2781,5 +2961,60 @@ mod tests {
             .hit_test(spanel.rows[0].spec.rect.center())
             .expect("startup row hit");
         assert_eq!(disable_hit.1, BarAction::DisableStartupApp("Steam".to_string()));
+    }
+
+    #[test]
+    fn all_apps_fire_a_island_opens_alphabetical_drawer_filters_and_pages() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        // Deliberately supply unsorted apps to verify alphabetical sorting in the drawer.
+        snap.installed_apps = (0..14)
+            .map(|i| InstalledApp {
+                name: format!("{} App", (b'Z' - i) as char),
+                launch_target: format!(r"shell:AppsFolder\App.{i}!App"),
+                source: if i % 2 == 0 { "Store" } else { "Windows" }.to_string(),
+            })
+            .collect();
+
+        let mut ctrl = BarController::new();
+        let bar = ctrl.build_scene(&cfg, &m, &snap);
+        let a_island = bar
+            .islands
+            .iter()
+            .find(|i| i.kind == BarIslandKind::AllApps)
+            .expect("Fire-with-A island should exist");
+        assert_eq!(a_island.spec.rect.w, 48.0);
+        let hit = bar.hit_test(a_island.spec.rect.center()).expect("all apps hit");
+        assert_eq!(hit.1, BarAction::TogglePanel(OpenPanel::AllApps));
+
+        assert!(ctrl.apply_local_action(&mut cfg, &hit.1));
+        assert!(ctrl.wants_keyboard());
+
+        let page1 = ctrl.build_scene(&cfg, &m, &snap);
+        let p1 = page1.panel.as_ref().expect("All Apps panel open");
+        assert_eq!(p1.title, "All Apps (A–Z)");
+        assert_eq!(p1.tiles.len(), 12);
+        assert!(p1.tiles[0].title.starts_with("M "));
+        assert!(p1.tiles[11].title.starts_with("X "));
+        assert_eq!(p1.buttons[0].icon, ButtonIcon::PagePrev);
+        assert_eq!(p1.buttons[1].icon, ButtonIcon::PageNext);
+        assert_eq!(p1.buttons[3].icon, ButtonIcon::Close);
+
+        // Page 2 shows remaining 2 apps (Y, Z).
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::AppsNextPage));
+        let page2 = ctrl.build_scene(&cfg, &m, &snap);
+        let p2 = page2.panel.as_ref().unwrap();
+        assert_eq!(p2.tiles.len(), 2);
+        assert!(p2.tiles[0].title.starts_with("Y "));
+        assert!(p2.tiles[1].title.starts_with("Z "));
+
+        // Typing filters immediately and resets to page 0.
+        assert!(ctrl.on_char('z'));
+        let filtered = ctrl.build_scene(&cfg, &m, &snap);
+        let pf = filtered.panel.as_ref().unwrap();
+        assert_eq!(pf.tiles.len(), 1);
+        assert!(pf.tiles[0].title.starts_with("Z "));
+        assert_eq!(pf.buttons[2].action, BarAction::ClearAppsFilter);
     }
 }

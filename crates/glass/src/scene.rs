@@ -10,6 +10,7 @@ pub enum GlassGlyph {
     None,
     StartLogo,
     QwenFire,
+    AllAppsFire,
     MoStateYouTube,
     MoStateSpotify,
     MoStateMusic,
@@ -127,6 +128,8 @@ pub struct GlassTileView {
     pub ext_badge: String,
     /// When `Some(ratio)`, renders as a wide Windows Explorer drive card with capacity bar.
     pub usage_ratio: Option<f32>,
+    /// Optional real native/Store app icon bitmap (`32x32` premultiplied BGRA).
+    pub icon: Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
     pub hovered: bool,
     pub pressed: bool,
 }

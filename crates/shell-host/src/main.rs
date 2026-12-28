@@ -50,6 +50,7 @@ Redemption [option] [arg]
   (no args) / --replace    Replace Windows taskbar with Redemption 2.0 squircle bar (auto-restores on exit/panic)
   --try [--duration secs]  Safe side-by-side mode beside Windows taskbar
   --search                 Launch with Search & Start panel open
+  --apps                   Launch with All Apps (A-Z) drawer open
   --chat                   Launch with Qwen3 Live Chat window open
   --taskmgr                Launch with live Task Manager panel open (with RAM/CPU & path anomaly alerts)
   --explorer               Launch with File Explorer panel open
@@ -137,10 +138,12 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        "--try" | "--replace" | "--search" | "--chat" | "--taskmgr" | "--explorer" | "--weather" => {
+        "--try" | "--replace" | "--search" | "--apps" | "--chat" | "--taskmgr" | "--explorer"
+        | "--weather" => {
             let replace_on_start = flag == "--replace";
             let initial_panel = match flag {
                 "--search" => Some(OpenPanel::StartHub),
+                "--apps" => Some(OpenPanel::AllApps),
                 "--chat" => Some(OpenPanel::AiChat),
                 "--taskmgr" => Some(OpenPanel::SystemMonitor),
                 "--explorer" => Some(OpenPanel::ExplorerPanel),
@@ -187,6 +190,7 @@ fn glyph_for_island(kind: BarIslandKind) -> GlassGlyph {
     match kind {
         BarIslandKind::Start => GlassGlyph::StartLogo,
         BarIslandKind::AiChat => GlassGlyph::QwenFire,
+        BarIslandKind::AllApps => GlassGlyph::AllAppsFire,
         BarIslandKind::Apps => GlassGlyph::None,
         BarIslandKind::Pill => GlassGlyph::Pulse,
         BarIslandKind::Weather => GlassGlyph::Weather,
@@ -311,6 +315,7 @@ fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassSc
                 subtitle: t.subtitle.clone(),
                 ext_badge: t.ext_badge.clone(),
                 usage_ratio: t.usage_ratio,
+                icon: t.icon.clone(),
                 hovered: t.hovered,
                 pressed: t.pressed,
             })
@@ -366,11 +371,11 @@ fn self_check() -> Result<(), String> {
     let monitor = monitors.first().ok_or("no monitor returned by platform")?;
 
     let islands = BarLayoutEngine::compute_islands(&cfg, monitor, &PillState::default());
-    if islands.len() != 8 {
-        return Err(format!("expected 8 bar islands, got {}", islands.len()));
+    if islands.len() != 9 {
+        return Err(format!("expected 9 bar islands, got {}", islands.len()));
     }
 
-    let pill_spec = islands[3].1;
+    let pill_spec = islands[4].1;
     let path_cmds = pill_spec.to_path();
     let shadow = render_squircle_shadow_rgba(
         SquircleSpec::new(Rect::new(0.0, 0.0, 48.0, 32.0), 14.0, 0.65),
@@ -446,7 +451,7 @@ fn probe_live() -> Result<(), String> {
     use velvet_glass::win::{GlassDevice, probe_backdrop_mode};
     use velvet_platform::{
         FileOperationBridge, ProcessTelemetry, SecretStore, WindowController, WindowsPlatform,
-        autostart_enabled, discover_start_menu_apps,
+        autostart_enabled, discover_all_installed_apps,
     };
 
     let platform = WindowsPlatform::new();
@@ -455,7 +460,7 @@ fn probe_live() -> Result<(), String> {
     let snap = platform.snapshot().map_err(|e| e.to_string())?;
     let procs = platform.processes().map_err(|e| e.to_string())?;
     let drives = platform.list_drives().map_err(|e| e.to_string())?;
-    let apps = discover_start_menu_apps();
+    let apps = discover_all_installed_apps();
     let backdrop_mode = probe_backdrop_mode(&GlassPalette::default()).map_err(|e| e.to_string())?;
 
     let self_pid = std::process::id();
@@ -492,7 +497,7 @@ fn probe_live() -> Result<(), String> {
         );
     }
     println!("  windows  : {} visible taskbar-eligible windows", windows.len());
-    println!("  apps     : {} Start Menu shortcuts indexed", apps.len());
+    println!("  apps     : {} installed apps discovered (A-Z)", apps.len());
     println!(
         "  drives   : {} detected ({})",
         drives.len(),
@@ -586,7 +591,8 @@ struct ShellRuntime {
     cpu_ring: RingSeries<30>,
     ram_ring: RingSeries<30>,
     search_entries: IsolatedState<Vec<SearchEntry>>,
-    pending_apps_rx: Option<mpsc::Receiver<Vec<SearchEntry>>>,
+    installed_apps: Vec<velvet_core::models::InstalledApp>,
+    pending_apps_rx: Option<mpsc::Receiver<Vec<velvet_core::models::InstalledApp>>>,
     watcher_tick: u32,
     last_process_count: usize,
     last_top_processes: Vec<(velvet_core::models::ProcessSample, bool)>,
@@ -599,6 +605,8 @@ struct ShellRuntime {
     last_bt_devices: Vec<(String, String, bool)>,
     pending_bt_scan_rx: Option<mpsc::Receiver<Vec<(String, String, bool)>>>,
     icon_cache: std::collections::HashMap<String, Option<std::sync::Arc<velvet_core::models::IconBitmap>>>,
+    app_icon_cache:
+        std::collections::HashMap<String, Option<std::sync::Arc<velvet_core::models::IconBitmap>>>,
     last_explorer_dir: PathBuf,
     last_explorer_entries: Vec<velvet_core::models::FileEntry>,
     last_drives: Vec<velvet_core::models::DriveInfo>,
@@ -612,7 +620,7 @@ struct ShellRuntime {
 #[cfg(windows)]
 impl ShellRuntime {
     fn new(cfg: &Config) -> Self {
-        use velvet_platform::discover_start_menu_apps;
+        use velvet_platform::discover_all_installed_apps;
 
         let search_entries = vec![
             SearchEntry {
@@ -641,20 +649,12 @@ impl ShellRuntime {
             },
         ];
 
-        // Index Start Menu shortcuts off the UI thread so launch hits GetMessageW immediately.
+        // Index all installed Windows, Store & Desktop apps off the UI thread so launch is instant.
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new()
             .name("redemption-apps".to_string())
             .spawn(move || {
-                let discovered = discover_start_menu_apps()
-                    .into_iter()
-                    .map(|app| SearchEntry {
-                        id: format!("path:{}", app.path.display()),
-                        title: app.name,
-                        subtitle: "Start Menu App".to_string(),
-                        category: SearchCategory::App,
-                    })
-                    .collect();
+                let discovered = discover_all_installed_apps();
                 let _ = tx.send(discovered);
             });
 
@@ -710,6 +710,7 @@ impl ShellRuntime {
             cpu_ring: RingSeries::new(),
             ram_ring: RingSeries::new(),
             search_entries: IsolatedState::new(ModuleId::Launcher, search_entries),
+            installed_apps: Vec::new(),
             pending_apps_rx: Some(rx),
             watcher_tick: 0,
             last_process_count: 0,
@@ -723,6 +724,7 @@ impl ShellRuntime {
             last_bt_devices: Vec::new(),
             pending_bt_scan_rx: None,
             icon_cache: std::collections::HashMap::new(),
+            app_icon_cache: std::collections::HashMap::new(),
             last_explorer_dir: PathBuf::from(velvet_explorer::THIS_PC_PATH),
             last_explorer_entries: Vec::new(),
             last_drives: Vec::new(),
@@ -744,8 +746,14 @@ impl ShellRuntime {
         match rx.try_recv() {
             Ok(apps) => {
                 if let Some(entries) = self.search_entries.get_mut() {
-                    entries.extend(apps);
+                    entries.extend(apps.iter().map(|app| SearchEntry {
+                        id: format!("app:{}", app.launch_target),
+                        title: app.name.clone(),
+                        subtitle: format!("{} App", app.source),
+                        category: SearchCategory::App,
+                    }));
                 }
+                self.installed_apps = apps;
                 self.pending_apps_rx = None;
                 true
             }
@@ -1033,9 +1041,35 @@ impl ShellRuntime {
             velvet_platform::upgrade_browser_youtube(m, &titles);
         }
 
+        let mut app_icons = Vec::new();
+        if active_panel == Some(OpenPanel::AllApps) {
+            let q = controller.apps_filter.trim().to_ascii_lowercase();
+            let filtered: Vec<&velvet_core::models::InstalledApp> = self
+                .installed_apps
+                .iter()
+                .filter(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
+                .collect();
+            let total_pages = filtered.len().div_ceil(12).max(1);
+            let page = controller.apps_page.min(total_pages - 1);
+            for app in filtered.into_iter().skip(page * 12).take(12) {
+                let icon_opt = self
+                    .app_icon_cache
+                    .entry(app.launch_target.clone())
+                    .or_insert_with(|| {
+                        velvet_platform::extract_shell_app_icon(&app.launch_target).map(std::sync::Arc::new)
+                    })
+                    .clone();
+                if let Some(bmp) = icon_opt {
+                    app_icons.push((app.launch_target.clone(), bmp));
+                }
+            }
+        }
+
         BarSnapshot {
             windows,
             window_icons,
+            installed_apps: self.installed_apps.clone(),
+            app_icons,
             system,
             process_count: self.last_process_count,
             top_processes: self.last_top_processes.clone(),
@@ -1095,7 +1129,11 @@ impl ShellRuntime {
 #[cfg(windows)]
 fn route_target(action: &BarAction) -> ModuleId {
     match action {
-        BarAction::LaunchSearchItem(_) => ModuleId::Launcher,
+        BarAction::LaunchSearchItem(_)
+        | BarAction::LaunchInstalledApp(_)
+        | BarAction::AppsPrevPage
+        | BarAction::AppsNextPage
+        | BarAction::ClearAppsFilter => ModuleId::Launcher,
         BarAction::TerminateProcess(_)
         | BarAction::CycleTaskSort
         | BarAction::ToggleTaskMgrView
@@ -1248,6 +1286,8 @@ fn run_shell_mode(
                             .get()
                             .map(|entries| rank_entries(&controller.search_query, entries, 5))
                             .unwrap_or_default();
+                    } else if controller.active_panel == Some(OpenPanel::AllApps) {
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                     }
                     changed = true;
                 }
@@ -1261,6 +1301,8 @@ fn run_shell_mode(
                             .get()
                             .map(|entries| rank_entries(&controller.search_query, entries, 5))
                             .unwrap_or_default();
+                    } else if controller.active_panel == Some(OpenPanel::AllApps) {
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                     }
                     changed = true;
                 }
@@ -1273,6 +1315,15 @@ fn run_shell_mode(
                 if controller.active_panel == Some(OpenPanel::AiChat) {
                     if !controller.chat_input.trim().is_empty() {
                         pending_action = Some(BarAction::SendAiChat);
+                    }
+                } else if controller.active_panel == Some(OpenPanel::AllApps) {
+                    let q = controller.apps_filter.trim().to_ascii_lowercase();
+                    if let Some(app) = snapshot
+                        .installed_apps
+                        .iter()
+                        .find(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
+                    {
+                        pending_action = Some(BarAction::LaunchInstalledApp(app.launch_target.clone()));
                     }
                 } else if controller.wants_keyboard()
                     && let Some(item) = snapshot.search_results.get(controller.search_selected)
@@ -1355,6 +1406,18 @@ fn run_shell_mode(
                             controller.active_panel = Some(OpenPanel::ExplorerPanel);
                         } else if id == "redemption:weather" {
                             controller.active_panel = Some(OpenPanel::WeatherCard);
+                        } else if let Some(target) = id.strip_prefix("app:") {
+                            match velvet_platform::launch_installed_app(target) {
+                                Ok(()) => {
+                                    if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                                        velvet_platform::play_zing_sound();
+                                    }
+                                    controller.active_panel = None;
+                                    controller.orb_expanded = false;
+                                    controller.search_query.clear();
+                                }
+                                Err(err) => rt.status_message = Some(format!("Launch failed: {err}")),
+                            }
                         } else if let Some(path_str) = id.strip_prefix("path:") {
                             let _ = open_path(std::path::Path::new(path_str));
                             controller.active_panel = None;
@@ -1363,6 +1426,52 @@ fn run_shell_mode(
                         } else if let Some(val) = id.strip_prefix("calc:") {
                             rt.status_message = Some(format!("= {val}"));
                             controller.active_panel = None;
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::LaunchInstalledApp(target) => {
+                        match velvet_platform::launch_installed_app(&target) {
+                            Ok(()) => {
+                                if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                                    velvet_platform::play_zing_sound();
+                                }
+                                rt.status_message = Some("Launched app".to_string());
+                                controller.active_panel = None;
+                                controller.orb_expanded = false;
+                            }
+                            Err(err) => rt.status_message = Some(format!("Launch failed: {err}")),
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::AppsPrevPage => {
+                        controller.apps_page = controller.apps_page.saturating_sub(1);
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            velvet_platform::play_zing_sound();
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::AppsNextPage => {
+                        let q = controller.apps_filter.trim().to_ascii_lowercase();
+                        let count = rt
+                            .installed_apps
+                            .iter()
+                            .filter(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
+                            .count();
+                        let max_page = count.div_ceil(12).saturating_sub(1);
+                        controller.apps_page = (controller.apps_page + 1).min(max_page);
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            velvet_platform::play_zing_sound();
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::ClearAppsFilter => {
+                        let _ = controller.apply_local_action(&mut cfg, &BarAction::ClearAppsFilter);
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            velvet_platform::play_zing_sound();
                         }
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                         changed = true;
@@ -1705,6 +1814,10 @@ fn run_shell_mode(
                                 || matches!(other, BarAction::ExpandFromOrb | BarAction::CollapseToOrb)
                             {
                                 velvet_platform::play_whoosh_sound();
+                            } else if prev_panel != controller.active_panel
+                                && controller.active_panel == Some(OpenPanel::AllApps)
+                            {
+                                velvet_platform::play_zing_sound();
                             } else if opened_other_panel {
                                 velvet_platform::play_ping_sound();
                             }
@@ -2322,8 +2435,39 @@ fn export_previews(out_dir: &std::path::Path, w: u32, h: u32) -> Result<(), Stri
     ctrl7.active_panel = Some(OpenPanel::MoState);
     render_one("preview-mostate.bgra", &ctrl7, &cfg, &mostate_snap)?;
 
+    let mut apps_snap = base_snap.clone();
+    apps_snap.installed_apps = [
+        ("Calculator", "Windows"),
+        ("Chrome", "Desktop"),
+        ("Clock", "Windows"),
+        ("Discord", "Desktop"),
+        ("Edge", "Windows"),
+        ("Excel", "Desktop"),
+        ("File Explorer", "Windows"),
+        ("Microsoft Store", "Store"),
+        ("Notepad", "Windows"),
+        ("Paint", "Windows"),
+        ("Photos", "Windows"),
+        ("Settings", "Windows"),
+        ("Spotify", "Store"),
+        ("Steam", "Desktop"),
+        ("Terminal", "Windows"),
+        ("Visual Studio Code", "Desktop"),
+    ]
+    .into_iter()
+    .map(|(name, source)| velvet_core::models::InstalledApp {
+        name: name.to_string(),
+        launch_target: format!(r"shell:AppsFolder\{name}!App"),
+        source: source.to_string(),
+    })
+    .collect();
+    let mut ctrl8 = BarController::new();
+    ctrl8.active_window_id = Some(1);
+    ctrl8.active_panel = Some(OpenPanel::AllApps);
+    render_one("preview-all-apps.bgra", &ctrl8, &cfg, &apps_snap)?;
+
     println!(
-        "Exported 7 real Direct2D previews ({w}x{h} BGRA) to {}",
+        "Exported 8 real Direct2D previews ({w}x{h} BGRA) to {}",
         out_dir.display()
     );
     Ok(())

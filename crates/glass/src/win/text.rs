@@ -1252,6 +1252,46 @@ fn draw_fire_q_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, c
     }
 }
 
+fn draw_fire_a_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
+    draw_fire_flame_base(dc, factory, cx, cy);
+    let apex = vec2(cx, cy - 2.3);
+    let left_foot = vec2(cx - 3.6, cy + 5.6);
+    let right_foot = vec2(cx + 3.6, cy + 5.6);
+    let bar_l = vec2(cx - 2.1, cy + 2.6);
+    let bar_r = vec2(cx + 2.1, cy + 2.6);
+    if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+        && let Ok(sink) = (unsafe { geo.Open() })
+    {
+        unsafe {
+            sink.BeginFigure(left_foot, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddLine(apex);
+            sink.AddLine(right_foot);
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.BeginFigure(bar_l, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddLine(bar_r);
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        if unsafe { sink.Close() }.is_ok() {
+            // Dark ember contrast halo for legibility over the bright flame core.
+            if let Ok(halo) =
+                unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.14, 0.03, 0.03, 0.90)), None) }
+            {
+                unsafe {
+                    dc.DrawGeometry(&geo, &halo, 2.7, None);
+                }
+            }
+            // Luminous warm white A emblem.
+            if let Ok(white) =
+                unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(1.0, 0.99, 0.96, 0.99)), None) }
+            {
+                unsafe {
+                    dc.DrawGeometry(&geo, &white, 1.55, None);
+                }
+            }
+        }
+    }
+}
+
 /// Renders minimal geometric icons using Direct2D vector primitives (no external font glyphs).
 pub fn draw_glyph(
     dc: &ID2D1DeviceContext,
@@ -1269,6 +1309,9 @@ pub fn draw_glyph(
         }
         GlassGlyph::QwenFire => {
             draw_fire_q_logo(dc, factory, cx, cy);
+        }
+        GlassGlyph::AllAppsFire => {
+            draw_fire_a_logo(dc, factory, cx, cy);
         }
         GlassGlyph::MoStateYouTube
         | GlassGlyph::MoStateSpotify
@@ -1695,6 +1738,8 @@ pub fn paint_panel_content(
         let display = if query.is_empty() {
             if panel.title.contains("Qwen") {
                 "Ask Qwen3 anything (Enter to send)…"
+            } else if panel.title.contains("All Apps") {
+                "Filter installed apps A–Z (type to search)…"
             } else {
                 "Type app name or math (e.g. 12*5)…"
             }
@@ -1993,8 +2038,36 @@ pub fn paint_panel_content(
             );
         } else {
             // Vertical visual icon tile (Folder / Image / Video / Audio / Archive / App / Document).
-            let icon_rect = Rect::new(tr.center().x - 24.0, tr.y + 10.0, 48.0, 42.0);
-            draw_tile_icon(dc, factory, text, tile.kind, icon_rect, &tile.ext_badge, palette);
+            if let Some(bmp) = tile.icon.as_deref() {
+                let chip_rect = Rect::new(tr.center().x - 19.0, tr.y + 11.0, 38.0, 38.0);
+                fill_solid_rect(dc, chip_rect, 11.0, palette.fg_primary.with_alpha(0.08));
+                stroke_solid_rect(
+                    dc,
+                    chip_rect.inset(0.5, 0.5),
+                    10.5,
+                    0.8,
+                    palette.rim_top.with_alpha(0.24),
+                );
+                let dst = Rect::new(tr.center().x - 15.0, tr.y + 15.0, 30.0, 30.0);
+                if !draw_icon_bitmap(dc, bmp, dst) {
+                    draw_fallback_app_icon(dc, factory, &tile.title, dst, palette);
+                }
+            } else if tile.kind == GlassTileKind::App && !tile.ext_badge.is_empty() {
+                let chip_rect = Rect::new(tr.center().x - 19.0, tr.y + 11.0, 38.0, 38.0);
+                fill_solid_rect(dc, chip_rect, 11.0, palette.fg_primary.with_alpha(0.08));
+                stroke_solid_rect(
+                    dc,
+                    chip_rect.inset(0.5, 0.5),
+                    10.5,
+                    0.8,
+                    palette.rim_top.with_alpha(0.24),
+                );
+                let dst = Rect::new(tr.center().x - 14.0, tr.y + 16.0, 28.0, 28.0);
+                draw_fallback_app_icon(dc, factory, &tile.title, dst, palette);
+            } else {
+                let icon_rect = Rect::new(tr.center().x - 24.0, tr.y + 10.0, 48.0, 42.0);
+                draw_tile_icon(dc, factory, text, tile.kind, icon_rect, &tile.ext_badge, palette);
+            }
             let inner_w = (tr.w - 14.0).max(32.0);
             text.draw_text(
                 dc,

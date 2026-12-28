@@ -4,13 +4,16 @@
 //! with explicit RAII cleanup of every GDI handle and `HICON`.
 
 use velvet_core::models::IconBitmap;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject,
-    GetDIBits,
+    GetDIBits, HBITMAP,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
-use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+    SHGetFileInfoW, SIIGBF_BIGGERSIZEOK, SIIGBF_RESIZETOFIT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, GetIconInfo, HICON, ICON_BIG, ICON_SMALL,
     ICONINFO, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETICON,
@@ -85,62 +88,92 @@ pub fn extract_window_icon(hwnd_id: u64, exe_path: Option<&str>) -> Option<IconB
     None
 }
 
-fn hicon_to_premul_bgra(hicon: HICON) -> Option<IconBitmap> {
-    let mut info = ICONINFO::default();
-    unsafe { GetIconInfo(hicon, &mut info).ok()? };
-
-    let result = (|| {
-        if info.hbmColor.is_invalid() {
-            return None;
+/// Extracts a `32×32` premultiplied BGRA icon for either a `shell:AppsFolder\<AUMID>` Store/Windows
+/// app or a local `.lnk`/`.exe` path.
+pub fn extract_shell_app_icon(launch_target: &str) -> Option<IconBitmap> {
+    let trimmed = launch_target.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with(r"shell:AppsFolder\") {
+        let _com = crate::win::ComGuard::init_sta().ok()?;
+        let path_w = HSTRING::from(trimmed);
+        let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&path_w, None).ok()? };
+        let hbmp = unsafe {
+            factory
+                .GetImage(
+                    SIZE {
+                        cx: ICON_SIZE,
+                        cy: ICON_SIZE,
+                    },
+                    SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK,
+                )
+                .ok()?
+        };
+        let bmp = hbitmap_to_premul_bgra(hbmp, None);
+        unsafe {
+            let _ = DeleteObject(hbmp.into());
         }
-        let hdc = unsafe { CreateCompatibleDC(None) };
-        if hdc.is_invalid() {
-            return None;
-        }
+        return bmp;
+    }
+    extract_window_icon(0, Some(trimmed))
+}
 
-        let mut bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: ICON_SIZE,
-                biHeight: -ICON_SIZE, // top-down
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
+fn hbitmap_to_premul_bgra(hbmp: HBITMAP, mask: Option<HBITMAP>) -> Option<IconBitmap> {
+    if hbmp.is_invalid() {
+        return None;
+    }
+    let hdc = unsafe { CreateCompatibleDC(None) };
+    if hdc.is_invalid() {
+        return None;
+    }
+
+    let mut bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: ICON_SIZE,
+            biHeight: -ICON_SIZE, // top-down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
             ..Default::default()
-        };
+        },
+        ..Default::default()
+    };
 
-        let byte_len = (ICON_SIZE * ICON_SIZE * 4) as usize;
-        let mut pixels = vec![0u8; byte_len];
-        let rows = unsafe {
-            GetDIBits(
-                hdc,
-                info.hbmColor,
-                0,
-                ICON_SIZE as u32,
-                Some(pixels.as_mut_ptr().cast()),
-                &mut bmi,
-                DIB_RGB_COLORS,
-            )
-        };
-        if rows <= 0 {
-            unsafe {
-                let _ = DeleteDC(hdc);
-            }
-            return None;
+    let byte_len = (ICON_SIZE * ICON_SIZE * 4) as usize;
+    let mut pixels = vec![0u8; byte_len];
+    let rows = unsafe {
+        GetDIBits(
+            hdc,
+            hbmp,
+            0,
+            ICON_SIZE as u32,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        )
+    };
+    if rows <= 0 {
+        unsafe {
+            let _ = DeleteDC(hdc);
         }
+        return None;
+    }
 
-        let has_alpha = pixels.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
-        if !has_alpha && !info.hbmMask.is_invalid() {
-            let mut mask = vec![0u8; byte_len];
+    let has_alpha = pixels.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+    if !has_alpha {
+        if let Some(hmask) = mask
+            && !hmask.is_invalid()
+        {
+            let mut mask_buf = vec![0u8; byte_len];
             let mrows = unsafe {
                 GetDIBits(
                     hdc,
-                    info.hbmMask,
+                    hmask,
                     0,
                     ICON_SIZE as u32,
-                    Some(mask.as_mut_ptr().cast()),
+                    Some(mask_buf.as_mut_ptr().cast()),
                     &mut bmi,
                     DIB_RGB_COLORS,
                 )
@@ -150,38 +183,48 @@ fn hicon_to_premul_bgra(hicon: HICON) -> Option<IconBitmap> {
                     .as_chunks_mut::<4>()
                     .0
                     .iter_mut()
-                    .zip(mask.as_chunks::<4>().0.iter())
+                    .zip(mask_buf.as_chunks::<4>().0.iter())
                 {
                     px[3] = if mp[0] == 0 { 255 } else { 0 };
                 }
             }
-        }
-        unsafe {
-            let _ = DeleteDC(hdc);
-        }
-
-        // Convert straight BGRA to premultiplied BGRA for Direct2D.
-        let mut any_visible = false;
-        for px in pixels.as_chunks_mut::<4>().0 {
-            let a = px[3] as u16;
-            if a > 0 {
-                any_visible = true;
+        } else {
+            for px in pixels.as_chunks_mut::<4>().0 {
+                px[3] = 255;
             }
-            px[0] = ((px[0] as u16 * a) / 255) as u8;
-            px[1] = ((px[1] as u16 * a) / 255) as u8;
-            px[2] = ((px[2] as u16 * a) / 255) as u8;
         }
-        if !any_visible {
-            return None;
+    }
+    unsafe {
+        let _ = DeleteDC(hdc);
+    }
+
+    // Convert straight BGRA to premultiplied BGRA for Direct2D.
+    let mut any_visible = false;
+    for px in pixels.as_chunks_mut::<4>().0 {
+        let a = px[3] as u16;
+        if a > 0 {
+            any_visible = true;
         }
+        px[0] = ((px[0] as u16 * a) / 255) as u8;
+        px[1] = ((px[1] as u16 * a) / 255) as u8;
+        px[2] = ((px[2] as u16 * a) / 255) as u8;
+    }
+    if !any_visible {
+        return None;
+    }
 
-        Some(IconBitmap {
-            width: ICON_SIZE as u32,
-            height: ICON_SIZE as u32,
-            premul_bgra: pixels,
-        })
-    })();
+    Some(IconBitmap {
+        width: ICON_SIZE as u32,
+        height: ICON_SIZE as u32,
+        premul_bgra: pixels,
+    })
+}
 
+fn hicon_to_premul_bgra(hicon: HICON) -> Option<IconBitmap> {
+    let mut info = ICONINFO::default();
+    unsafe { GetIconInfo(hicon, &mut info).ok()? };
+    let mask = (!info.hbmMask.is_invalid()).then_some(info.hbmMask);
+    let result = hbitmap_to_premul_bgra(info.hbmColor, mask);
     unsafe {
         if !info.hbmColor.is_invalid() {
             let _ = DeleteObject(info.hbmColor.into());
