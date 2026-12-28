@@ -81,9 +81,32 @@ pub enum BarAction {
     ExitTryMode,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonIcon {
+    #[default]
+    None,
+    Prev,
+    Play,
+    Pause,
+    Next,
+    SoundOn,
+    SoundOff,
+    Back,
+    Up,
+    Close,
+    PagePrev,
+    PageNext,
+    Drives,
+    Wifi,
+    Bluetooth,
+    Send,
+    Spark,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BarSnapshot {
     pub windows: Vec<WindowSummary>,
+    pub window_icons: Vec<(u64, std::sync::Arc<velvet_core::models::IconBitmap>)>,
     pub system: SystemSnapshot,
     pub process_count: usize,
     pub top_processes: Vec<(ProcessSample, bool)>,
@@ -97,7 +120,7 @@ pub struct BarSnapshot {
     pub ai_pending_action: Option<String>,
     pub wifi_networks: Vec<(String, String, bool)>,
     pub wifi_location_blocked: bool,
-    pub bt_devices: Vec<String>,
+    pub bt_devices: Vec<(String, String, bool)>,
     pub task_health_summary: String,
     pub cpu_history: Vec<f32>,
     pub ram_history: Vec<f32>,
@@ -127,6 +150,8 @@ pub struct BarChip {
     pub rect: Rect,
     pub radius: f32,
     pub label: String,
+    pub app_id: String,
+    pub icon: Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
     pub active: bool,
     pub hovered: bool,
     pub action: BarAction,
@@ -178,6 +203,7 @@ pub struct PanelButton {
     pub spec: SquircleSpec,
     pub label: String,
     pub detail: String,
+    pub icon: ButtonIcon,
     pub active: bool,
     pub hovered: bool,
     pub pressed: bool,
@@ -660,13 +686,12 @@ impl BarController {
             };
         }
 
-        let visible_win_count = snapshot.windows.len().min(4);
-        let apps_width = match visible_win_count {
-            0 => 164.0,
-            1 => 176.0,
-            2 => 236.0,
-            3 => 316.0,
-            _ => 396.0,
+        let visible_win_count = snapshot.windows.len().min(8);
+        let apps_width = if visible_win_count == 0 {
+            88.0
+        } else {
+            (visible_win_count as f32 * 34.0 + visible_win_count.saturating_sub(1) as f32 * 6.0 + 16.0)
+                .clamp(52.0, 340.0)
         };
         let pill_state = PillState {
             expanded: self.active_panel == Some(OpenPanel::PillHome) || self.timer_remaining_secs.is_some(),
@@ -697,6 +722,7 @@ impl BarController {
                     let chips = build_window_chips(
                         spec,
                         &snapshot.windows,
+                        &snapshot.window_icons,
                         self.active_window_id,
                         self.hovered_action.as_ref(),
                     );
@@ -967,7 +993,7 @@ impl BarController {
         let mut row_defs: Vec<(String, String, bool, bool, u8, BarAction)> = Vec::new();
         let mut tiles = Vec::new();
         let mut row_top_y = spec.rect.y + 68.0;
-        let button_defs: Vec<(String, String, bool, BarAction)>;
+        let button_defs: Vec<(String, String, ButtonIcon, bool, BarAction)>;
         let title: String;
         let subtitle: String;
 
@@ -991,12 +1017,14 @@ impl BarController {
                     (
                         "File Explorer".to_string(),
                         "Browse files".to_string(),
+                        ButtonIcon::Drives,
                         false,
                         BarAction::TogglePanel(OpenPanel::ExplorerPanel),
                     ),
                     (
                         "Task Manager".to_string(),
                         "Processes & graphs".to_string(),
+                        ButtonIcon::Spark,
                         false,
                         BarAction::TogglePanel(OpenPanel::SystemMonitor),
                     ),
@@ -1069,18 +1097,21 @@ impl BarController {
                         (
                             format!("Sort: {sort_name}"),
                             "Impact / RAM".to_string(),
+                            ButtonIcon::None,
                             true,
                             BarAction::CycleTaskSort,
                         ),
                         (
                             format!("Startup ({})", snapshot.startup_optional_count),
                             "Boot apps".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::ToggleTaskMgrView,
                         ),
                         (
                             "Optimize".to_string(),
                             "Safe cleanup".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::OptimizeSystemSafe,
                         ),
@@ -1092,12 +1123,14 @@ impl BarController {
                                 "Install AI"
                             }
                             .to_string(),
+                            ButtonIcon::Spark,
                             snapshot.ai_ready,
                             BarAction::ExplainLatestAlert,
                         ),
                         (
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ),
@@ -1123,14 +1156,16 @@ impl BarController {
                     }
                     button_defs = vec![
                         (
-                            "← Processes".to_string(),
-                            "Back to live graph".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Back,
                             true,
                             BarAction::ToggleTaskMgrView,
                         ),
                         (
                             "Smart Optimize".to_string(),
                             "Safe temp cleanup".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::OptimizeSystemSafe,
                         ),
@@ -1142,12 +1177,14 @@ impl BarController {
                                 "Install AI"
                             }
                             .to_string(),
+                            ButtonIcon::Spark,
                             snapshot.ai_ready,
                             BarAction::ExplainLatestAlert,
                         ),
                         (
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ),
@@ -1230,13 +1267,9 @@ impl BarController {
                         }
                     }
                     let mut btns = vec![(
-                        "← Back".to_string(),
-                        if snapshot.explorer_can_back {
-                            "Previous view"
-                        } else {
-                            "At root"
-                        }
-                        .to_string(),
+                        String::new(),
+                        String::new(),
+                        ButtonIcon::Back,
                         snapshot.explorer_can_back,
                         BarAction::ExplorerBack,
                     )];
@@ -1244,6 +1277,7 @@ impl BarController {
                         btns.push((
                             "Desktop".to_string(),
                             "Quick open".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::OpenExplorerEntry(desktop.path.to_string_lossy().into_owned()),
                         ));
@@ -1252,13 +1286,15 @@ impl BarController {
                         btns.push((
                             "Downloads".to_string(),
                             "Quick open".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::OpenExplorerEntry(dl.path.to_string_lossy().into_owned()),
                         ));
                     }
                     btns.push((
-                        "Close".to_string(),
-                        "Esc".to_string(),
+                        String::new(),
+                        String::new(),
+                        ButtonIcon::Close,
                         false,
                         BarAction::DismissPanels,
                     ));
@@ -1324,46 +1360,47 @@ impl BarController {
                     }
                     let mut btns = vec![
                         (
-                            "← Back".to_string(),
-                            if snapshot.explorer_can_back {
-                                "Previous"
-                            } else {
-                                "Start"
-                            }
-                            .to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Back,
                             snapshot.explorer_can_back,
                             BarAction::ExplorerBack,
                         ),
                         (
-                            "↑ Up".to_string(),
-                            "Parent folder".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Up,
                             false,
                             BarAction::ExplorerUp,
                         ),
                         (
                             "This PC".to_string(),
                             "All disks".to_string(),
+                            ButtonIcon::Drives,
                             true,
                             BarAction::ExplorerThisPc,
                         ),
                     ];
                     if total_pages > 1 {
                         btns.push((
-                            "◀ Prev".to_string(),
-                            format!("Page {}", page + 1),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::PagePrev,
                             page > 0,
                             BarAction::ExplorerPrevPage,
                         ));
                         btns.push((
-                            "Next ▶".to_string(),
-                            format!("of {total_pages}"),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::PageNext,
                             page + 1 < total_pages,
                             BarAction::ExplorerNextPage,
                         ));
                     } else {
                         btns.push((
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ));
@@ -1392,6 +1429,11 @@ impl BarController {
                     (
                         if self.timer_paused { "Resume" } else { "Pause" }.to_string(),
                         "Timer".to_string(),
+                        if self.timer_paused {
+                            ButtonIcon::Play
+                        } else {
+                            ButtonIcon::Pause
+                        },
                         true,
                         BarAction::TogglePauseTimer,
                     )
@@ -1399,6 +1441,7 @@ impl BarController {
                     (
                         "25m Focus".to_string(),
                         "Deep work".to_string(),
+                        ButtonIcon::None,
                         false,
                         BarAction::StartFocusTimer(1500),
                     )
@@ -1407,6 +1450,7 @@ impl BarController {
                     (
                         "Clear".to_string(),
                         "Stop timer".to_string(),
+                        ButtonIcon::None,
                         false,
                         BarAction::ClearFocusTimer,
                     )
@@ -1419,6 +1463,7 @@ impl BarController {
                             "Watcher"
                         }
                         .to_string(),
+                        ButtonIcon::Spark,
                         snapshot.ai_ready,
                         BarAction::TogglePanel(OpenPanel::SystemMonitor),
                     )
@@ -1427,14 +1472,16 @@ impl BarController {
                     (
                         "5m Focus".to_string(),
                         "Short sprint".to_string(),
+                        ButtonIcon::None,
                         false,
                         BarAction::StartFocusTimer(300),
                     ),
                     mid_btn,
                     right_btn,
                     (
-                        "Hide".to_string(),
-                        "Close pill".to_string(),
+                        String::new(),
+                        String::new(),
+                        ButtonIcon::Close,
                         false,
                         BarAction::DismissPanels,
                     ),
@@ -1477,72 +1524,88 @@ impl BarController {
                         (
                             "Wi-Fi".to_string(),
                             "Inline flyout".to_string(),
+                            ButtonIcon::Wifi,
                             true,
                             BarAction::OpenTraySubview(TraySubview::Wifi),
                         ),
                         (
                             "Bluetooth".to_string(),
                             "Paired list".to_string(),
+                            ButtonIcon::Bluetooth,
                             true,
                             BarAction::OpenTraySubview(TraySubview::Bluetooth),
                         ),
                         (
                             format!("{autohide_mark} Auto-Hide Orb"),
                             "Collapse on open app".to_string(),
+                            ButtonIcon::None,
                             config.bar.auto_hide,
                             BarAction::ToggleAutoHide,
                         ),
                         (
                             "Hide to Orb".to_string(),
                             "Tuck to side now".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::CollapseToOrb,
                         ),
                         (
                             format!("Layout: {layout_label}"),
                             "Click to cycle".to_string(),
+                            ButtonIcon::None,
                             true,
                             BarAction::CycleBarLayout,
                         ),
                         (
                             format!("Theme: {theme_label}"),
                             "Click to toggle".to_string(),
+                            ButtonIcon::None,
                             config.theme == ThemeMode::Light,
                             BarAction::ToggleTheme,
                         ),
                         (
                             format!("{autostart_mark} Run with Windows"),
                             "HKCU Run key".to_string(),
+                            ButtonIcon::None,
                             snapshot.autostart_enabled,
                             BarAction::ToggleAutostart,
                         ),
                         (
                             format!("{replace_mark} Replace Taskbar"),
                             "Auto-restores on exit".to_string(),
+                            ButtonIcon::None,
                             snapshot.taskbar_replaced,
                             BarAction::ToggleReplaceTaskbar,
                         ),
                         (
                             format!("{mostate_mark} MoState™ Island"),
                             "Top-center activity".to_string(),
+                            ButtonIcon::None,
                             config.mostate.enabled,
                             BarAction::ToggleMoState,
                         ),
                         (
                             format!("{sound_mark} Whoosh SFX"),
                             "MoState™ expand audio".to_string(),
+                            if config.mostate.sound {
+                                ButtonIcon::SoundOn
+                            } else {
+                                ButtonIcon::SoundOff
+                            },
                             config.mostate.sound,
                             BarAction::ToggleMoStateSound,
                         ),
                         (
                             "File Explorer".to_string(),
                             "This PC & disks".to_string(),
+                            ButtonIcon::Drives,
                             false,
                             BarAction::TogglePanel(OpenPanel::ExplorerPanel),
                         ),
                         (
                             "Exit Redemption".to_string(),
                             "Restores taskbar".to_string(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::ExitTryMode,
                         ),
@@ -1550,18 +1613,30 @@ impl BarController {
                 }
                 TraySubview::Wifi => {
                     title = "Wi-Fi Networks".to_string();
+                    let avail_count = snapshot
+                        .wifi_networks
+                        .iter()
+                        .filter(|(_, _, connected)| !*connected)
+                        .count();
+                    let has_conn = snapshot.wifi_networks.iter().any(|(_, _, connected)| *connected);
                     subtitle = if snapshot.wifi_location_blocked {
+                        if has_conn {
+                            "Connected · Turn on Location to detect nearby Wi-Fi".to_string()
+                        } else {
+                            "Turn on Location permission to detect nearby Wi-Fi".to_string()
+                        }
+                    } else if has_conn {
+                        format!("Connected + {avail_count} detected nearby")
+                    } else {
                         format!(
-                            "{} saved profiles (enable Location for live signal)",
+                            "{} detected nearby · Click to connect",
                             snapshot.wifi_networks.len()
                         )
-                    } else {
-                        format!("{} available · Click to connect", snapshot.wifi_networks.len())
                     };
                     row_top_y = spec.rect.y + 68.0;
-                    if snapshot.wifi_networks.is_empty() {
+                    if snapshot.wifi_networks.is_empty() && !snapshot.wifi_location_blocked {
                         row_defs.push((
-                            "No Wi-Fi networks or profiles detected.".to_string(),
+                            "No nearby Wi-Fi networks detected.".to_string(),
                             "Wi-Fi".to_string(),
                             false,
                             false,
@@ -1569,63 +1644,91 @@ impl BarController {
                             BarAction::Noop,
                         ));
                     } else {
-                        for (ssid, detail, saved_only) in snapshot.wifi_networks.iter().take(7) {
+                        for (ssid, detail, is_connected) in snapshot.wifi_networks.iter().take(6) {
                             row_defs.push((
                                 truncate_label(ssid, 28),
                                 detail.clone(),
-                                !saved_only,
+                                *is_connected,
                                 false,
                                 0,
-                                BarAction::ConnectWifi(ssid.clone()),
+                                if *is_connected {
+                                    BarAction::Noop
+                                } else {
+                                    BarAction::ConnectWifi(ssid.clone())
+                                },
+                            ));
+                        }
+                        if snapshot.wifi_location_blocked {
+                            row_defs.push((
+                                "Enable Location to scan nearby Wi-Fi".to_string(),
+                                "Settings".to_string(),
+                                false,
+                                false,
+                                2,
+                                BarAction::OpenSystemSetting("ms-settings:privacy-location".to_string()),
                             ));
                         }
                     }
                     button_defs = vec![
                         (
-                            "← Back".to_string(),
-                            "System tray".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Back,
                             true,
                             BarAction::OpenTraySubview(TraySubview::Overview),
                         ),
                         (
                             "Location".to_string(),
                             "Live scan access".to_string(),
+                            ButtonIcon::None,
                             snapshot.wifi_location_blocked,
                             BarAction::OpenSystemSetting("ms-settings:privacy-location".to_string()),
                         ),
                         (
                             "Win Wi-Fi".to_string(),
                             "Full settings".to_string(),
+                            ButtonIcon::Wifi,
                             false,
                             BarAction::OpenSystemSetting("ms-settings:network-wifi".to_string()),
                         ),
                         (
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ),
                     ];
                 }
                 TraySubview::Bluetooth => {
+                    let conn_count = snapshot
+                        .bt_devices
+                        .iter()
+                        .filter(|(_, _, connected)| *connected)
+                        .count();
+                    let other_count = snapshot.bt_devices.len().saturating_sub(conn_count);
                     title = "Bluetooth Devices".to_string();
-                    subtitle = format!("{} paired device(s)", snapshot.bt_devices.len());
+                    subtitle = if conn_count > 0 {
+                        format!("{conn_count} connected · {other_count} available / paired")
+                    } else {
+                        format!("{} detected / paired device(s)", snapshot.bt_devices.len())
+                    };
                     row_top_y = spec.rect.y + 68.0;
                     if snapshot.bt_devices.is_empty() {
                         row_defs.push((
-                            "No paired Bluetooth devices found.".to_string(),
-                            "Paired".to_string(),
+                            "Scanning nearby Bluetooth…".to_string(),
+                            "Scan".to_string(),
                             false,
                             false,
                             0,
                             BarAction::Noop,
                         ));
                     } else {
-                        for dev in snapshot.bt_devices.iter().take(7) {
+                        for (name, detail, is_connected) in snapshot.bt_devices.iter().take(7) {
                             row_defs.push((
-                                truncate_label(dev, 30),
-                                "Paired".to_string(),
-                                true,
+                                truncate_label(name, 30),
+                                detail.clone(),
+                                *is_connected,
                                 false,
                                 0,
                                 BarAction::OpenSystemSetting("ms-settings:bluetooth".to_string()),
@@ -1634,20 +1737,23 @@ impl BarController {
                     }
                     button_defs = vec![
                         (
-                            "← Back".to_string(),
-                            "System tray".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Back,
                             true,
                             BarAction::OpenTraySubview(TraySubview::Overview),
                         ),
                         (
                             "Pair / Settings".to_string(),
                             "Windows BT".to_string(),
+                            ButtonIcon::Bluetooth,
                             false,
                             BarAction::OpenSystemSetting("ms-settings:bluetooth".to_string()),
                         ),
                         (
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ),
@@ -1661,12 +1767,14 @@ impl BarController {
                     (
                         "Refresh Online".to_string(),
                         "Open-Meteo HTTPS".to_string(),
+                        ButtonIcon::None,
                         false,
                         BarAction::RefreshWeatherOnline,
                     ),
                     (
                         "Open in Browser".to_string(),
                         "Full forecast".to_string(),
+                        ButtonIcon::None,
                         snapshot.weather_source_url.is_some(),
                         BarAction::OpenWeatherBrowser,
                     ),
@@ -1685,7 +1793,8 @@ impl BarController {
                 row_top_y = spec.rect.y + 106.0;
                 if snapshot.ai_chat_messages.is_empty() {
                     row_defs.push((
-                        "Ask Qwen3 to help with Windows, safe files, or settings.".to_string(),
+                        "Try: open Steam · read Desktop\\note.txt · write Hi to Desktop\\doc.docx"
+                            .to_string(),
                         "Qwen3".to_string(),
                         false,
                         false,
@@ -1693,7 +1802,8 @@ impl BarController {
                         BarAction::Noop,
                     ));
                     row_defs.push((
-                        "Locked: photos, videos, secrets & Windows system files.".to_string(),
+                        "Opens pics/docs/apps directly. Protected: secrets, raw shells & OS writes."
+                            .to_string(),
                         String::new(),
                         false,
                         false,
@@ -1721,32 +1831,37 @@ impl BarController {
                     ));
                     button_defs = vec![
                         (
-                            "✓ Approve".to_string(),
+                            "Approve".to_string(),
                             "Run action".to_string(),
+                            ButtonIcon::Send,
                             true,
                             BarAction::ApproveBotAction,
                         ),
                         (
-                            "✕ Cancel".to_string(),
+                            "Cancel".to_string(),
                             "Reject".to_string(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::CancelBotAction,
                         ),
                         (
                             "Clear".to_string(),
                             "Reset chat".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::ClearAiChat,
                         ),
                         (
                             "Unload AI".to_string(),
                             "Free VRAM".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::UnloadAi,
                         ),
                         (
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ),
@@ -1756,30 +1871,35 @@ impl BarController {
                         (
                             "Send".to_string(),
                             "Enter".to_string(),
+                            ButtonIcon::Send,
                             !self.chat_input.trim().is_empty(),
                             BarAction::SendAiChat,
                         ),
                         (
                             "Explain PC".to_string(),
                             "Latest alert".to_string(),
+                            ButtonIcon::Spark,
                             false,
                             BarAction::ExplainLatestAlert,
                         ),
                         (
                             "Clear".to_string(),
                             "Reset chat".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::ClearAiChat,
                         ),
                         (
                             "Unload AI".to_string(),
                             "Free VRAM".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::UnloadAi,
                         ),
                         (
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ),
@@ -1787,10 +1907,10 @@ impl BarController {
                 }
             }
             OpenPanel::MoState => {
-                let sound_label = if config.mostate.sound {
-                    "Sound: On"
+                let sound_icon = if config.mostate.sound {
+                    ButtonIcon::SoundOn
                 } else {
-                    "Sound: Off"
+                    ButtonIcon::SoundOff
                 };
                 if let Some(media) = &snapshot.media {
                     let source_label = match media.source_kind {
@@ -1831,32 +1951,41 @@ impl BarController {
                     ));
                     button_defs = vec![
                         (
-                            "⏮ Prev".to_string(),
-                            "Previous".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Prev,
                             false,
                             BarAction::MediaPrev,
                         ),
                         (
-                            if media.is_playing { "⏸ Pause" } else { "▶ Play" }.to_string(),
-                            state_word.to_string(),
+                            String::new(),
+                            String::new(),
+                            if media.is_playing {
+                                ButtonIcon::Pause
+                            } else {
+                                ButtonIcon::Play
+                            },
                             media.is_playing,
                             BarAction::MediaPlayPause,
                         ),
                         (
-                            "Next ⏭".to_string(),
-                            "Skip track".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Next,
                             false,
                             BarAction::MediaNext,
                         ),
                         (
-                            sound_label.to_string(),
-                            "Whoosh SFX".to_string(),
+                            String::new(),
+                            String::new(),
+                            sound_icon,
                             config.mostate.sound,
                             BarAction::ToggleMoStateSound,
                         ),
                         (
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ),
@@ -1884,12 +2013,14 @@ impl BarController {
                         (
                             "5m Focus".to_string(),
                             "Short sprint".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::StartFocusTimer(300),
                         ),
                         (
                             "25m Focus".to_string(),
                             "Deep work".to_string(),
+                            ButtonIcon::None,
                             false,
                             BarAction::StartFocusTimer(1500),
                         ),
@@ -1901,18 +2032,21 @@ impl BarController {
                                 "Install AI"
                             }
                             .to_string(),
+                            ButtonIcon::Spark,
                             snapshot.ai_ready,
                             BarAction::TogglePanel(OpenPanel::AiChat),
                         ),
                         (
-                            sound_label.to_string(),
-                            "Whoosh SFX".to_string(),
+                            String::new(),
+                            String::new(),
+                            sound_icon,
                             config.mostate.sound,
                             BarAction::ToggleMoStateSound,
                         ),
                         (
-                            "Close".to_string(),
-                            "Esc".to_string(),
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
                             false,
                             BarAction::DismissPanels,
                         ),
@@ -1926,12 +2060,14 @@ impl BarController {
                     (
                         "25m Focus".to_string(),
                         "Start timer".to_string(),
+                        ButtonIcon::None,
                         false,
                         BarAction::StartFocusTimer(1500),
                     ),
                     (
-                        "Close".to_string(),
-                        "Esc".to_string(),
+                        String::new(),
+                        String::new(),
+                        ButtonIcon::Close,
                         false,
                         BarAction::DismissPanels,
                     ),
@@ -2030,7 +2166,7 @@ fn classify_file_tile(entry: &FileEntry) -> (TileKind, String) {
 
 fn layout_panel_buttons(
     panel_rect: Rect,
-    defs: Vec<(String, String, bool, BarAction)>,
+    defs: Vec<(String, String, ButtonIcon, bool, BarAction)>,
     hovered: &Option<BarAction>,
     pressed: &Option<BarAction>,
 ) -> Vec<PanelButton> {
@@ -2052,7 +2188,7 @@ fn layout_panel_buttons(
 
     defs.into_iter()
         .enumerate()
-        .map(|(idx, (label, detail, active, action))| {
+        .map(|(idx, (label, detail, icon, active, action))| {
             let col = idx % cols;
             let row = idx / cols;
             let x = panel_rect.x + pad + col as f32 * (btn_w + gap);
@@ -2063,6 +2199,7 @@ fn layout_panel_buttons(
                 spec: SquircleSpec::new(Rect::new(x, y, btn_w, btn_h), 14.0, 0.65),
                 label,
                 detail,
+                icon,
                 active,
                 hovered: is_hov,
                 pressed: is_press,
@@ -2075,19 +2212,20 @@ fn layout_panel_buttons(
 fn build_window_chips(
     island: SquircleSpec,
     windows: &[WindowSummary],
+    window_icons: &[(u64, std::sync::Arc<velvet_core::models::IconBitmap>)],
     active_window_id: Option<u64>,
     hovered: Option<&BarAction>,
 ) -> Vec<BarChip> {
-    let shown = windows.iter().take(4).collect::<Vec<_>>();
+    let shown = windows.iter().take(8).collect::<Vec<_>>();
     if shown.is_empty() {
         return Vec::new();
     }
     let pad_x = 8.0_f32;
     let pad_y = 7.0_f32;
     let gap = 6.0_f32;
-    let avail_w = (island.rect.w - pad_x * 2.0 - gap * shown.len().saturating_sub(1) as f32).max(24.0);
-    let chip_w = (avail_w / shown.len() as f32).min(96.0);
     let chip_h = (island.rect.h - pad_y * 2.0).max(20.0);
+    let avail_w = (island.rect.w - pad_x * 2.0 - gap * shown.len().saturating_sub(1) as f32).max(24.0);
+    let chip_w = (avail_w / shown.len() as f32).min(34.0);
     let total_w = chip_w * shown.len() as f32 + gap * shown.len().saturating_sub(1) as f32;
     let mut x = island.rect.x + (island.rect.w - total_w) * 0.5;
     let y = island.rect.y + pad_y;
@@ -2096,11 +2234,16 @@ fn build_window_chips(
         .into_iter()
         .map(|win| {
             let action = BarAction::ActivateWindow(win.id);
-            let label = short_app_label(&win.app_id, &win.title);
+            let icon = window_icons
+                .iter()
+                .find(|(id, _)| *id == win.id)
+                .map(|(_, bmp)| bmp.clone());
             let chip = BarChip {
                 rect: Rect::new(x, y, chip_w, chip_h),
-                radius: (chip_h * 0.36).clamp(8.0, 14.0),
-                label,
+                radius: (chip_h * 0.34).clamp(8.0, 12.0),
+                label: String::new(),
+                app_id: win.app_id.clone(),
+                icon,
                 active: active_window_id == Some(win.id) && !win.minimized,
                 hovered: hovered == Some(&action),
                 action,
@@ -2110,16 +2253,6 @@ fn build_window_chips(
             chip
         })
         .collect()
-}
-
-fn short_app_label(app_id: &str, title: &str) -> String {
-    let raw = if !app_id.is_empty() { app_id } else { title };
-    let mut chars = raw.chars();
-    let cap = match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => "App".to_string(),
-    };
-    truncate_label(&cap, 10)
 }
 
 fn friendly_activity_title(title: &str) -> String {
@@ -2258,6 +2391,7 @@ mod tests {
                     monitor_id: "DISPLAY1".to_string(),
                     minimized: false,
                     elevated: false,
+                    exe_path: None,
                 },
                 WindowSummary {
                     id: 202,
@@ -2267,6 +2401,7 @@ mod tests {
                     monitor_id: "DISPLAY1".to_string(),
                     minimized: false,
                     elevated: false,
+                    exe_path: None,
                 },
             ],
             system: SystemSnapshot {
@@ -2324,6 +2459,9 @@ mod tests {
             .iter()
             .find(|i| i.kind == BarIslandKind::Apps)
             .unwrap();
+        assert!(apps.chips.iter().all(|c| c.label.is_empty()));
+        assert_eq!(apps.chips[0].app_id, "code");
+        assert_eq!(apps.chips[1].app_id, "chrome");
         let chip = &apps.chips[0];
         let hit = scene.hit_test(chip.rect.center()).expect("chip hit");
         assert_eq!(hit.1, BarAction::ActivateWindow(101));
@@ -2487,9 +2625,15 @@ mod tests {
         assert!(panel.spec.rect.y > island.spec.rect.bottom());
         assert_eq!(panel.buttons.len(), 5);
         assert_eq!(panel.buttons[0].action, BarAction::MediaPrev);
+        assert_eq!(panel.buttons[0].icon, ButtonIcon::Prev);
+        assert!(panel.buttons[0].label.is_empty());
         assert_eq!(panel.buttons[1].action, BarAction::MediaPlayPause);
+        assert_eq!(panel.buttons[1].icon, ButtonIcon::Pause);
         assert_eq!(panel.buttons[2].action, BarAction::MediaNext);
+        assert_eq!(panel.buttons[2].icon, ButtonIcon::Next);
         assert_eq!(panel.buttons[3].action, BarAction::ToggleMoStateSound);
+        assert_eq!(panel.buttons[3].icon, ButtonIcon::SoundOn);
+        assert_eq!(panel.buttons[4].icon, ButtonIcon::Close);
 
         let before_sfx = cfg.mostate.sound;
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleMoStateSound));
@@ -2550,6 +2694,8 @@ mod tests {
         assert_eq!(panel.title, "Qwen3 Live Chat");
         assert_eq!(panel.search_query.as_deref(), Some("Check RAM"));
         assert_eq!(panel.buttons.len(), 5);
+        assert_eq!(panel.buttons[0].icon, ButtonIcon::Send);
+        assert_eq!(panel.buttons[4].icon, ButtonIcon::Close);
         let send_hit = chat_scene
             .hit_test(panel.buttons[0].spec.rect.center())
             .expect("send button hit");
@@ -2618,6 +2764,8 @@ mod tests {
             .hit_test(panel.buttons[3].spec.rect.center())
             .expect("explain button hit");
         assert_eq!(explain_hit.1, BarAction::ExplainLatestAlert);
+        assert_eq!(panel.buttons[3].icon, ButtonIcon::Spark);
+        assert_eq!(panel.buttons[4].icon, ButtonIcon::Close);
 
         let startup_hit = proc_scene
             .hit_test(panel.buttons[1].spec.rect.center())

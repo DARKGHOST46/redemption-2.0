@@ -11,3 +11,7 @@
 .vs/
 .vscode/
 *.tmp.*
+node_modules/
+trailer/out/
+trailer/public/ui/
+trailer/public/*.wav

@@ -17,13 +17,14 @@ pub mod win;
 
 #[cfg(windows)]
 pub use win::{
-    DiscoveredApp, MediaCommand, MediaMonitor, SingleInstanceGuard, WifiNetwork, WindowsPlatform,
-    acquire_single_instance, autostart_enabled, classify_media_source, connect_wifi_ssid,
-    disable_user_startup_app, discover_start_menu_apps, ensure_explorer_taskbar_hidden,
-    explorer_taskbar_hidden, foreground_window_id, hide_explorer_taskbar, http_get_loopback,
-    http_post_loopback, https_get, init_process_dpi, list_bluetooth_devices, list_user_startup_apps,
-    list_wifi_networks, local_clock_strings, open_https_url, open_path, open_settings_uri,
-    optimize_safe_temp, play_whoosh_sound, restore_explorer_taskbar, set_autostart, upgrade_browser_youtube,
+    BluetoothDeviceEntry, DiscoveredApp, MediaCommand, MediaMonitor, SingleInstanceGuard, WifiNetwork,
+    WindowsPlatform, acquire_single_instance, autostart_enabled, classify_media_source, connect_wifi_ssid,
+    current_wifi_connection, disable_user_startup_app, discover_start_menu_apps,
+    ensure_explorer_taskbar_hidden, explorer_taskbar_hidden, extract_window_icon, foreground_window_id,
+    hide_explorer_taskbar, http_get_loopback, http_post_loopback, https_get, init_process_dpi,
+    list_bluetooth_devices, list_bluetooth_devices_ex, list_user_startup_apps, list_wifi_networks,
+    local_clock_strings, open_https_url, open_path, open_settings_uri, optimize_safe_temp, play_ping_sound,
+    play_whoosh_sound, restore_explorer_taskbar, set_autostart, upgrade_browser_youtube,
 };
 
 #[cfg(not(windows))]
@@ -40,6 +41,14 @@ pub struct SingleInstanceGuard;
 #[cfg(not(windows))]
 pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
     Some(SingleInstanceGuard)
+}
+
+#[cfg(not(windows))]
+pub fn extract_window_icon(
+    _hwnd_id: u64,
+    _exe_path: Option<&str>,
+) -> Option<velvet_core::models::IconBitmap> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -72,7 +81,17 @@ pub fn optimize_safe_temp() -> (usize, u64) {
 pub struct WifiNetwork {
     pub ssid: String,
     pub detail: String,
+    pub connected: bool,
     pub saved_only: bool,
+}
+
+#[cfg(not(windows))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BluetoothDeviceEntry {
+    pub name: String,
+    pub detail: String,
+    pub connected: bool,
+    pub discovered: bool,
 }
 
 #[cfg(not(windows))]
@@ -81,12 +100,22 @@ pub fn list_wifi_networks() -> (Vec<WifiNetwork>, bool) {
 }
 
 #[cfg(not(windows))]
+pub fn current_wifi_connection() -> Option<(String, Option<String>)> {
+    None
+}
+
+#[cfg(not(windows))]
 pub fn connect_wifi_ssid(_ssid: &str) -> Result<(), PlatformError> {
     Ok(())
 }
 
 #[cfg(not(windows))]
-pub fn list_bluetooth_devices() -> Vec<String> {
+pub fn list_bluetooth_devices() -> Vec<BluetoothDeviceEntry> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+pub fn list_bluetooth_devices_ex(_active_inquiry: bool) -> Vec<BluetoothDeviceEntry> {
     Vec::new()
 }
 
@@ -121,6 +150,9 @@ pub fn upgrade_browser_youtube(_info: &mut velvet_core::models::MediaSessionInfo
 
 #[cfg(not(windows))]
 pub fn play_whoosh_sound() {}
+
+#[cfg(not(windows))]
+pub fn play_ping_sound() {}
 
 #[derive(Debug, Error)]
 pub enum PlatformError {

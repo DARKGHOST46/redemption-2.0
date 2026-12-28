@@ -1,0 +1,21 @@
+{
+  "name": "redemption-trailer",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts RedemptionTrailer ../docs/assets/redemption-trailer.mp4 --codec=h264 --crf=22 --pixel-format=yuv420p --audio-codec=aac --audio-bitrate=160k --concurrency=4",
+    "poster": "remotion still src/index.ts RedemptionTrailer ../docs/assets/trailer-poster.png --frame=470"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.280",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.280"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.1",
+    "typescript": "^5.7.2"
+  }
+}

@@ -10,6 +10,7 @@
 
 mod assistant;
 mod bot;
+mod docx;
 
 use assistant::{AssistantPaths, LocalAssistant};
 use std::path::PathBuf;
@@ -22,9 +23,9 @@ use velvet_core::models::{BarIslandKind, MediaSessionInfo, MediaSourceKind, Sear
 use velvet_core::squircle::{Rect, SquircleSpec};
 use velvet_explorer::ExplorerWorkspace;
 use velvet_glass::{
-    GlassBoxLayer, GlassButtonView, GlassCardView, GlassChipView, GlassGlyph, GlassListRowView,
-    GlassPanelView, GlassScene, GlassSparklineView, GlassStatBarView, GlassTileKind, GlassTileView,
-    render_squircle_shadow_rgba,
+    GlassBoxLayer, GlassButtonIcon, GlassButtonView, GlassCardView, GlassChipView, GlassGlyph,
+    GlassListRowView, GlassPanelView, GlassScene, GlassSparklineView, GlassStatBarView, GlassTileKind,
+    GlassTileView, render_squircle_shadow_rgba,
 };
 use velvet_motion::{MotionProfile, SquircleMorph};
 #[cfg(not(windows))]
@@ -36,8 +37,8 @@ use velvet_taskmgr::{
     SafetyTier, analyze_startup_apps, build_process_groups, classify_process,
 };
 use velvet_ui_bar::{
-    BarAction, BarController, BarLayoutEngine, BarScene, BarSnapshot, OpenPanel, PillState, TileKind,
-    TraySubview,
+    BarAction, BarController, BarLayoutEngine, BarScene, BarSnapshot, ButtonIcon, OpenPanel, PillState,
+    TileKind, TraySubview,
 };
 use velvet_weather::{
     OfflineMockWeatherProvider, WeatherCache, WeatherProvider, WeatherReport, open_meteo_url,
@@ -104,7 +105,17 @@ fn main() {
                 .get(1)
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("docs/assets"));
-            if let Err(err) = export_previews(&out_dir) {
+            let w = args
+                .get(2)
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(1280)
+                .clamp(640, 3840);
+            let h = args
+                .get(3)
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(640)
+                .clamp(480, 2160);
+            if let Err(err) = export_previews(&out_dir, w, h) {
                 eprintln!("Redemption export-previews FAILED: {err}");
                 std::process::exit(1);
             }
@@ -232,6 +243,8 @@ fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassSc
                         rect: c.rect,
                         radius: c.radius,
                         label: c.label.clone(),
+                        app_id: c.app_id.clone(),
+                        icon: c.icon.clone(),
                         active: c.active,
                         hovered: c.hovered,
                     })
@@ -309,6 +322,25 @@ fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassSc
                 spec: b.spec,
                 label: b.label.clone(),
                 detail: b.detail.clone(),
+                icon: match b.icon {
+                    ButtonIcon::None => GlassButtonIcon::None,
+                    ButtonIcon::Prev => GlassButtonIcon::Prev,
+                    ButtonIcon::Play => GlassButtonIcon::Play,
+                    ButtonIcon::Pause => GlassButtonIcon::Pause,
+                    ButtonIcon::Next => GlassButtonIcon::Next,
+                    ButtonIcon::SoundOn => GlassButtonIcon::SoundOn,
+                    ButtonIcon::SoundOff => GlassButtonIcon::SoundOff,
+                    ButtonIcon::Back => GlassButtonIcon::Back,
+                    ButtonIcon::Up => GlassButtonIcon::Up,
+                    ButtonIcon::Close => GlassButtonIcon::Close,
+                    ButtonIcon::PagePrev => GlassButtonIcon::PagePrev,
+                    ButtonIcon::PageNext => GlassButtonIcon::PageNext,
+                    ButtonIcon::Drives => GlassButtonIcon::Drives,
+                    ButtonIcon::Wifi => GlassButtonIcon::Wifi,
+                    ButtonIcon::Bluetooth => GlassButtonIcon::Bluetooth,
+                    ButtonIcon::Send => GlassButtonIcon::Send,
+                    ButtonIcon::Spark => GlassButtonIcon::Spark,
+                },
                 active: b.active,
                 hovered: b.hovered,
                 pressed: b.pressed,
@@ -564,7 +596,9 @@ struct ShellRuntime {
     last_task_health_summary: String,
     last_wifi_networks: Vec<(String, String, bool)>,
     last_wifi_location_blocked: bool,
-    last_bt_devices: Vec<String>,
+    last_bt_devices: Vec<(String, String, bool)>,
+    pending_bt_scan_rx: Option<mpsc::Receiver<Vec<(String, String, bool)>>>,
+    icon_cache: std::collections::HashMap<String, Option<std::sync::Arc<velvet_core::models::IconBitmap>>>,
     last_explorer_dir: PathBuf,
     last_explorer_entries: Vec<velvet_core::models::FileEntry>,
     last_drives: Vec<velvet_core::models::DriveInfo>,
@@ -687,6 +721,8 @@ impl ShellRuntime {
             last_wifi_networks: Vec::new(),
             last_wifi_location_blocked: false,
             last_bt_devices: Vec::new(),
+            pending_bt_scan_rx: None,
+            icon_cache: std::collections::HashMap::new(),
             last_explorer_dir: PathBuf::from(velvet_explorer::THIS_PC_PATH),
             last_explorer_entries: Vec::new(),
             last_drives: Vec::new(),
@@ -793,10 +829,30 @@ impl ShellRuntime {
         };
 
         self.drain_discovered_apps();
-        if let Some(ai) = self.assistant.get_mut()
-            && let Some(msg) = ai.poll_reply()
-        {
-            self.status_message = Some(msg);
+        if let Some(rx) = &self.pending_bt_scan_rx {
+            match rx.try_recv() {
+                Ok(devs) => {
+                    self.last_bt_devices = devs;
+                    self.pending_bt_scan_rx = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending_bt_scan_rx = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let mut pending_auto_exec = None;
+        if let Some(ai) = self.assistant.get_mut() {
+            if let Some(msg) = ai.poll_reply() {
+                self.status_message = Some(msg);
+            }
+            pending_auto_exec = ai.auto_execute_action.take();
+        }
+        if let Some(prop) = pending_auto_exec {
+            // Re-queue onto main loop via pending_auto_exec or handle directly when controller/cfg available.
+            if let Some(ai) = self.assistant.get_mut() {
+                ai.auto_execute_action = Some(prop);
+            }
         }
         let active_panel = controller.active_panel;
         let panel_opened = active_panel != self.last_panel;
@@ -955,6 +1011,20 @@ impl ShellRuntime {
         self.last_panel = active_panel;
 
         let windows = self.platform.list_windows().unwrap_or_default();
+        let mut window_icons = Vec::new();
+        for w in windows.iter().take(8) {
+            let key = w.exe_path.clone().unwrap_or_else(|| w.app_id.clone());
+            let icon_opt = self
+                .icon_cache
+                .entry(key)
+                .or_insert_with(|| {
+                    velvet_platform::extract_window_icon(w.id, w.exe_path.as_deref()).map(std::sync::Arc::new)
+                })
+                .clone();
+            if let Some(bmp) = icon_opt {
+                window_icons.push((w.id, bmp));
+            }
+        }
         let has_open_app = windows.iter().any(|w| !w.minimized && w.monitor_id == monitor_id);
         let foreground_window_id = velvet_platform::foreground_window_id();
         let mut media = self.media.current();
@@ -965,6 +1035,7 @@ impl ShellRuntime {
 
         BarSnapshot {
             windows,
+            window_icons,
             system,
             process_count: self.last_process_count,
             top_processes: self.last_top_processes.clone(),
@@ -1219,10 +1290,35 @@ fn run_shell_mode(
                 let was_collapsed = controller.is_collapsed_to_orb(&cfg, &snapshot);
                 let timer_changed = controller.on_tick_1s();
                 let next_snap = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                let auto_prop = rt
+                    .assistant
+                    .get_mut()
+                    .and_then(|ai| ai.auto_execute_action.take());
+                let auto_ran = if let Some(prop) = auto_prop {
+                    let result_msg =
+                        execute_approved_bot_action(prop.action, &mut rt, &mut controller, &mut cfg);
+                    if let Some(ai) = rt.assistant.get_mut() {
+                        ai.chat_history.push(assistant::ChatTurn {
+                            is_user: false,
+                            text: result_msg.clone(),
+                        });
+                    }
+                    if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                        velvet_platform::play_ping_sound();
+                    }
+                    rt.status_message = Some(result_msg);
+                    true
+                } else {
+                    false
+                };
                 controller.sync_window_activity(&next_snap);
                 let now_collapsed = controller.is_collapsed_to_orb(&cfg, &next_snap);
-                if next_snap != snapshot || timer_changed || now_collapsed != was_collapsed {
-                    snapshot = next_snap;
+                if next_snap != snapshot || timer_changed || now_collapsed != was_collapsed || auto_ran {
+                    snapshot = if auto_ran {
+                        rt.snapshot(&controller, &cfg, &monitor.id, false, true)
+                    } else {
+                        next_snap
+                    };
                     changed = true;
                 }
             }
@@ -1308,34 +1404,70 @@ fn run_shell_mode(
                     }
                     BarAction::ExplainLatestAlert => {
                         trigger_ai_explain(&mut rt);
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            velvet_platform::play_ping_sound();
+                        }
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                         changed = true;
                     }
                     BarAction::SendAiChat => {
                         let prompt = std::mem::take(&mut controller.chat_input);
                         if !prompt.trim().is_empty() {
-                            let used_gb = snapshot.system.memory_used_bytes as f64 / 1_073_741_824.0;
-                            let total_gb = snapshot.system.memory_total_bytes as f64 / 1_073_741_824.0;
-                            let safe_files = bot::collect_safe_user_context();
-                            let ctx = format!(
-                                "CPU {:.0}%, RAM {:.1}/{:.1} GiB, {} processes, watcher: {} | {safe_files}",
-                                snapshot.system.cpu_total_percent,
-                                used_gb,
-                                total_gb,
-                                snapshot.process_count,
-                                snapshot.task_health_summary
-                            );
-                            if let Some(ai) = rt.assistant.get_mut() {
-                                if let Err(err) = ai.request_chat(prompt, ctx) {
-                                    rt.status_message = Some(format!("AI off: {err}"));
-                                } else {
-                                    rt.status_message = Some("Qwen3 replying...".to_string());
+                            if let Some(direct) = bot::detect_direct_intent(&prompt) {
+                                let result_msg = match direct {
+                                    Ok(action) => execute_approved_bot_action(
+                                        action,
+                                        &mut rt,
+                                        &mut controller,
+                                        &mut cfg,
+                                    ),
+                                    Err(reason) => format!("Blocked by guardrails: {reason}"),
+                                };
+                                if let Some(ai) = rt.assistant.get_mut() {
+                                    ai.chat_history.push(assistant::ChatTurn {
+                                        is_user: true,
+                                        text: prompt,
+                                    });
+                                    ai.chat_history.push(assistant::ChatTurn {
+                                        is_user: false,
+                                        text: result_msg.clone(),
+                                    });
+                                    if ai.chat_history.len() > assistant::MAX_CHAT_TURNS {
+                                        let overflow = ai.chat_history.len() - assistant::MAX_CHAT_TURNS;
+                                        ai.chat_history.drain(..overflow);
+                                    }
+                                    ai.last_explanation = Some(result_msg.clone());
                                 }
+                                if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                                    velvet_platform::play_ping_sound();
+                                }
+                                rt.status_message = Some(result_msg.chars().take(120).collect());
+                                snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, true);
+                                changed = true;
                             } else {
-                                rt.status_message = Some("AI isolated (watcher active)".to_string());
+                                let used_gb = snapshot.system.memory_used_bytes as f64 / 1_073_741_824.0;
+                                let total_gb = snapshot.system.memory_total_bytes as f64 / 1_073_741_824.0;
+                                let safe_files = bot::collect_safe_user_context();
+                                let ctx = format!(
+                                    "CPU {:.0}%, RAM {:.1}/{:.1} GiB, {} processes, watcher: {} | {safe_files}",
+                                    snapshot.system.cpu_total_percent,
+                                    used_gb,
+                                    total_gb,
+                                    snapshot.process_count,
+                                    snapshot.task_health_summary
+                                );
+                                if let Some(ai) = rt.assistant.get_mut() {
+                                    if let Err(err) = ai.request_chat(prompt, ctx) {
+                                        rt.status_message = Some(format!("AI off: {err}"));
+                                    } else {
+                                        rt.status_message = Some("Qwen3 replying...".to_string());
+                                    }
+                                } else {
+                                    rt.status_message = Some("AI isolated (watcher active)".to_string());
+                                }
+                                snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                                changed = true;
                             }
-                            snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
-                            changed = true;
                         }
                     }
                     BarAction::ClearAiChat => {
@@ -1388,12 +1520,27 @@ fn run_shell_mode(
                                 let (nets, blocked) = velvet_platform::list_wifi_networks();
                                 rt.last_wifi_networks = nets
                                     .into_iter()
-                                    .map(|n| (n.ssid, n.detail, n.saved_only))
+                                    .map(|n| (n.ssid, n.detail, n.connected))
                                     .collect();
                                 rt.last_wifi_location_blocked = blocked;
                             }
                             TraySubview::Bluetooth => {
-                                rt.last_bt_devices = velvet_platform::list_bluetooth_devices();
+                                rt.last_bt_devices = velvet_platform::list_bluetooth_devices()
+                                    .into_iter()
+                                    .map(|d| (d.name, d.detail, d.connected))
+                                    .collect();
+                                // Kick off active nearby inquiry off the UI thread (~2.5s).
+                                let (tx, rx) = mpsc::channel();
+                                rt.pending_bt_scan_rx = Some(rx);
+                                let _ = std::thread::Builder::new()
+                                    .name("redemption-bt-scan".to_string())
+                                    .spawn(move || {
+                                        let found = velvet_platform::list_bluetooth_devices_ex(true)
+                                            .into_iter()
+                                            .map(|d| (d.name, d.detail, d.connected))
+                                            .collect();
+                                        let _ = tx.send(found);
+                                    });
                             }
                             TraySubview::Overview => {}
                         }
@@ -1406,7 +1553,12 @@ fn run_shell_mode(
                             rt.status_message = Some("Blocked unknown SSID".to_string());
                         } else {
                             match velvet_platform::connect_wifi_ssid(&ssid) {
-                                Ok(()) => rt.status_message = Some(format!("Connecting to {ssid}...")),
+                                Ok(()) => {
+                                    if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                                        velvet_platform::play_ping_sound();
+                                    }
+                                    rt.status_message = Some(format!("Connecting to {ssid}..."));
+                                }
                                 Err(err) => rt.status_message = Some(format!("Wi-Fi: {err}")),
                             }
                         }
@@ -1543,6 +1695,9 @@ fn run_shell_mode(
                                 && controller.active_panel == Some(OpenPanel::MoState);
                             let closed_mostate =
                                 prev_panel == Some(OpenPanel::MoState) && controller.active_panel.is_none();
+                            let opened_other_panel = prev_panel != controller.active_panel
+                                && controller.active_panel.is_some()
+                                && controller.active_panel != Some(OpenPanel::MoState);
                             let enabled_sound = !prev_sound && cfg.mostate.sound;
                             if toggled_mostate
                                 || closed_mostate
@@ -1550,6 +1705,8 @@ fn run_shell_mode(
                                 || matches!(other, BarAction::ExpandFromOrb | BarAction::CollapseToOrb)
                             {
                                 velvet_platform::play_whoosh_sound();
+                            } else if opened_other_panel {
+                                velvet_platform::play_ping_sound();
                             }
                         }
                         if matches!(other, BarAction::CycleTaskSort | BarAction::ToggleTaskMgrView) {
@@ -1626,6 +1783,21 @@ fn execute_approved_bot_action(
                 None => format!("App '{query}' not found in Start Menu."),
             }
         }
+        bot::BotAction::LocateApp { query } => {
+            let matches = bot::locate_app_dirs(&query);
+            if let Some(first) = matches.first() {
+                let _ = open_path(first);
+                let list = matches
+                    .iter()
+                    .take(3)
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                format!("Opened {}. Found: {list}", first.display())
+            } else {
+                format!("No safe matches found for '{query}'.")
+            }
+        }
         bot::BotAction::OpenFolder { path } => {
             if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), false) {
                 return format!("Blocked: {e}");
@@ -1635,6 +1807,36 @@ fn execute_approved_bot_action(
                 Err(e) => format!("Open failed: {e}"),
             }
         }
+        bot::BotAction::OpenFile { path } => {
+            if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), false) {
+                return format!("Blocked: {e}");
+            }
+            if !path.exists() {
+                return format!("Not found: {}", path.display());
+            }
+            match open_path(&path) {
+                Ok(()) if bot::is_image_path(&path) => format!(
+                    "Opened {} in viewer (note: Qwen3-1.7B is text-only and cannot inspect pixels).",
+                    path.display()
+                ),
+                Ok(()) => format!("Opened {}.", path.display()),
+                Err(e) => format!("Open failed: {e}"),
+            }
+        }
+        bot::BotAction::ReadFile { path } => match bot::read_text_or_docx(&path) {
+            Ok(text) => {
+                let preview: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let snippet: String = preview.chars().take(260).collect();
+                if preview.chars().count() > 260 {
+                    format!("{}: {snippet}…", path.display())
+                } else if snippet.is_empty() {
+                    format!("{}: (empty file)", path.display())
+                } else {
+                    format!("{}: {snippet}", path.display())
+                }
+            }
+            Err(e) => format!("Read failed: {e}"),
+        },
         bot::BotAction::CreateFolder { path } => {
             if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), true) {
                 return format!("Blocked: {e}");
@@ -1644,16 +1846,50 @@ fn execute_approved_bot_action(
                 Err(e) => format!("Create folder failed: {e}"),
             }
         }
-        bot::BotAction::CreateTextFile { path, content } => {
+        bot::BotAction::CreateTextFile {
+            path,
+            content,
+            append,
+        } => {
             if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), true) {
                 return format!("Blocked: {e}");
             }
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            match std::fs::write(&path, content.as_bytes()) {
-                Ok(()) => format!("Saved text file {}.", path.display()),
+            let write_res = if append && path.is_file() {
+                use std::io::Write;
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .and_then(|mut f| writeln!(f, "{content}"))
+            } else {
+                std::fs::write(&path, content.as_bytes())
+            };
+            match write_res {
+                Ok(()) => format!(
+                    "{} text file {}.",
+                    if append { "Appended to" } else { "Saved" },
+                    path.display()
+                ),
                 Err(e) => format!("Save failed: {e}"),
+            }
+        }
+        bot::BotAction::WriteDocx {
+            path,
+            content,
+            append,
+        } => {
+            if let Err(e) = bot::validate_safe_user_path(&path.display().to_string(), true) {
+                return format!("Blocked: {e}");
+            }
+            match docx::write_docx_text(&path, &content, append) {
+                Ok(saved) => format!(
+                    "{} Word doc {}.",
+                    if append { "Updated" } else { "Created" },
+                    saved.display()
+                ),
+                Err(e) => format!("Word doc failed: {e}"),
             }
         }
         bot::BotAction::MoveFile { src, dst } => {
@@ -1769,7 +2005,7 @@ fn trigger_ai_explain(rt: &mut ShellRuntime) {
 }
 
 #[cfg(windows)]
-fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
+fn export_previews(out_dir: &std::path::Path, w: u32, h: u32) -> Result<(), String> {
     use velvet_core::models::{
         DriveInfo, DriveKind, FileEntry, MonitorInfo, ProcessSample, SystemSnapshot, WindowSummary,
     };
@@ -1780,8 +2016,6 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
     let mut cfg = Config::default();
     cfg.bar.auto_hide = false;
     let palette = GlassPalette::from_theme(cfg.theme, GlassPalette::default_accent());
-    let w = 1280u32;
-    let h = 640u32;
     let monitor = MonitorInfo {
         id: "PREVIEW".to_string(),
         bounds: Rect::new(0.0, 0.0, w as f32, h as f32),
@@ -1794,21 +2028,43 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
         windows: vec![
             WindowSummary {
                 id: 1,
-                pid: 4120,
-                title: "Code — Redemption 2.0".to_string(),
-                app_id: "Code".to_string(),
+                pid: 3102,
+                title: "Chrome — YouTube".to_string(),
+                app_id: "chrome".to_string(),
                 monitor_id: "PREVIEW".to_string(),
                 minimized: false,
                 elevated: false,
+                exe_path: None,
             },
             WindowSummary {
                 id: 2,
-                pid: 8824,
-                title: "Terminal — PowerShell".to_string(),
-                app_id: "Terminal".to_string(),
+                pid: 4120,
+                title: "Code — Redemption 2.0".to_string(),
+                app_id: "code".to_string(),
                 monitor_id: "PREVIEW".to_string(),
                 minimized: false,
                 elevated: false,
+                exe_path: None,
+            },
+            WindowSummary {
+                id: 3,
+                pid: 8824,
+                title: "Terminal — PowerShell".to_string(),
+                app_id: "terminal".to_string(),
+                monitor_id: "PREVIEW".to_string(),
+                minimized: false,
+                elevated: false,
+                exe_path: None,
+            },
+            WindowSummary {
+                id: 4,
+                pid: 9240,
+                title: "Steam".to_string(),
+                app_id: "steam".to_string(),
+                monitor_id: "PREVIEW".to_string(),
+                minimized: false,
+                elevated: false,
+                exe_path: None,
             },
         ],
         system: SystemSnapshot {
@@ -2027,13 +2283,10 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
 
     let mut chat_snap = base_snap.clone();
     chat_snap.ai_chat_messages = vec![
-        (
-            true,
-            "Create a StudyNotes folder on my Desktop and organize docs.".to_string(),
-        ),
+        (true, "locate my steam files".to_string()),
         (
             false,
-            "I can create Desktop\\StudyNotes safely. Photos, videos, secrets, and system files stay locked."
+            "Opened C:\\Program Files (x86)\\Steam. Direct read/write/Word .docx & viewer open enabled."
                 .to_string(),
         ),
     ];
@@ -2044,11 +2297,11 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
     render_one("preview-qwen-chat.bgra", &ctrl5, &cfg, &chat_snap)?;
 
     let mut wifi_snap = base_snap.clone();
-    wifi_snap.wifi_location_blocked = true;
+    wifi_snap.wifi_location_blocked = false;
     wifi_snap.wifi_networks = vec![
-        ("HomeFiber".to_string(), "Saved · Click".to_string(), true),
-        ("Office-5G".to_string(), "Saved · Click".to_string(), true),
-        ("Pixel-Hotspot".to_string(), "Saved · Click".to_string(), true),
+        ("HomeFiber".to_string(), "Connected · 92%".to_string(), true),
+        ("Office-5G".to_string(), "Signal 78%".to_string(), false),
+        ("Cafe-Guest".to_string(), "Signal 54%".to_string(), false),
     ];
     let mut ctrl6 = BarController::new();
     ctrl6.active_window_id = Some(1);
@@ -2077,7 +2330,7 @@ fn export_previews(out_dir: &std::path::Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn export_previews(_out_dir: &std::path::Path) -> Result<(), String> {
+fn export_previews(_out_dir: &std::path::Path, _w: u32, _h: u32) -> Result<(), String> {
     Err("--export-previews requires Windows 11".to_string())
 }
 

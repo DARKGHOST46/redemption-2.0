@@ -106,9 +106,11 @@ pub(crate) fn list_windows() -> Result<Vec<WindowSummary>, PlatformError> {
                 unsafe {
                     GetWindowThreadProcessId(hwnd, Some(&mut pid));
                 }
-                let app_id = process_image_path(pid)
+                let exe_path = process_image_path(pid);
+                let app_id = exe_path
+                    .as_deref()
                     .and_then(|p| {
-                        Path::new(&p)
+                        Path::new(p)
                             .file_stem()
                             .map(|s| s.to_string_lossy().to_ascii_lowercase())
                     })
@@ -122,6 +124,7 @@ pub(crate) fn list_windows() -> Result<Vec<WindowSummary>, PlatformError> {
                     monitor_id: monitor_id_for_hwnd(hwnd),
                     minimized: unsafe { IsIconic(hwnd).as_bool() },
                     elevated: is_process_elevated(pid),
+                    exe_path,
                 });
             }
         }

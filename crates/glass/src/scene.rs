@@ -20,11 +20,35 @@ pub enum GlassGlyph {
     Clock,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlassButtonIcon {
+    #[default]
+    None,
+    Prev,
+    Play,
+    Pause,
+    Next,
+    SoundOn,
+    SoundOff,
+    Back,
+    Up,
+    Close,
+    PagePrev,
+    PageNext,
+    Drives,
+    Wifi,
+    Bluetooth,
+    Send,
+    Spark,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlassChipView {
     pub rect: Rect,
     pub radius: f32,
     pub label: String,
+    pub app_id: String,
+    pub icon: Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
     pub active: bool,
     pub hovered: bool,
 }
@@ -74,6 +98,7 @@ pub struct GlassButtonView {
     pub spec: SquircleSpec,
     pub label: String,
     pub detail: String,
+    pub icon: GlassButtonIcon,
     pub active: bool,
     pub hovered: bool,
     pub pressed: bool,

@@ -1,6 +1,6 @@
 //! DirectWrite typography, crisp Direct2D vector glyphs, and card/panel content painting.
 
-use crate::scene::{GlassCardView, GlassGlyph, GlassPanelView, GlassTileKind};
+use crate::scene::{GlassButtonIcon, GlassCardView, GlassGlyph, GlassPanelView, GlassTileKind};
 use crate::win::d2d_path::{
     build_squircle_geometry, gradient_brush_stops, paint_squircle_layer, vec2, vertical_gradient_brush,
 };
@@ -8,10 +8,12 @@ use crate::{GlassBoxLayer, GlassError};
 use velvet_core::color::{GlassPalette, Rgba, ThemeMode};
 use velvet_core::squircle::Rect;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
-    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F,
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT, ID2D1DeviceContext, ID2D1Factory1,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -22,6 +24,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
     IDWriteTextFormat,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_core::{HSTRING, w};
 
 fn d2d_color(c: Rgba) -> D2D1_COLOR_F {
@@ -143,6 +146,561 @@ pub enum TextAlign {
     Left,
     Center,
     Right,
+}
+
+fn draw_icon_bitmap(dc: &ID2D1DeviceContext, bmp: &velvet_core::models::IconBitmap, rect: Rect) -> bool {
+    if bmp.width == 0 || bmp.height == 0 || bmp.premul_bgra.len() != (bmp.width * bmp.height * 4) as usize {
+        return false;
+    }
+    let props = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+        colorContext: std::mem::ManuallyDrop::new(None),
+    };
+    let Ok(d2d_bmp) = (unsafe {
+        dc.CreateBitmap(
+            D2D_SIZE_U {
+                width: bmp.width,
+                height: bmp.height,
+            },
+            Some(bmp.premul_bgra.as_ptr().cast()),
+            bmp.width * 4,
+            &props,
+        )
+    }) else {
+        return false;
+    };
+    let dst = d2d_rect(rect);
+    unsafe {
+        windows::Win32::Graphics::Direct2D::ID2D1RenderTarget::DrawBitmap(
+            dc,
+            &d2d_bmp,
+            Some(&dst),
+            1.0,
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            None,
+        );
+    }
+    true
+}
+
+fn draw_fallback_app_icon(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    app_id: &str,
+    rect: Rect,
+    palette: &GlassPalette,
+) {
+    let low = app_id.to_ascii_lowercase();
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    let s = rect.w.min(rect.h);
+    let r = s * 0.48;
+
+    if low.contains("chrome") {
+        // Futuristic Chrome tri-sector ring + glowing cyan orb.
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+            r,
+            Rgba::new(0.92, 0.24, 0.22, 0.98),
+        );
+        fill_triangle(
+            dc,
+            factory,
+            (cx, cy),
+            (cx + r * 0.98, cy - r * 0.15),
+            (cx + r * 0.25, cy + r * 1.0),
+            Rgba::new(0.99, 0.78, 0.12, 0.98),
+        );
+        fill_triangle(
+            dc,
+            factory,
+            (cx, cy),
+            (cx + r * 0.20, cy + r * 1.0),
+            (cx - r * 0.95, cy + r * 0.35),
+            Rgba::new(0.18, 0.72, 0.36, 0.98),
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.48, cy - r * 0.48, r * 0.96, r * 0.96),
+            r * 0.48,
+            Rgba::new(0.98, 0.99, 1.0, 0.98),
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.34, cy - r * 0.34, r * 0.68, r * 0.68),
+            r * 0.34,
+            Rgba::new(0.16, 0.56, 0.98, 0.98),
+        );
+    } else if low.contains("code") || low.contains("vscode") {
+        let box_r = Rect::new(cx - r * 0.96, cy - r * 0.96, r * 1.92, r * 1.92);
+        fill_solid_rect(dc, box_r, r * 0.36, Rgba::new(0.08, 0.18, 0.34, 0.96));
+        stroke_solid_rect(dc, box_r, r * 0.36, 1.0, Rgba::new(0.24, 0.68, 1.0, 0.68));
+        if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+            && let Ok(sink) = unsafe { geo.Open() }
+        {
+            unsafe {
+                sink.BeginFigure(vec2(cx - r * 0.52, cy - r * 0.32), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddLine(vec2(cx + r * 0.38, cy + r * 0.46));
+                sink.AddLine(vec2(cx + r * 0.38, cy - r * 0.46));
+                sink.AddLine(vec2(cx - r * 0.52, cy + r * 0.32));
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+            if unsafe { sink.Close() }.is_ok()
+                && let Ok(br) =
+                    unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.18, 0.68, 1.0, 0.99)), None) }
+            {
+                unsafe {
+                    dc.DrawGeometry(&geo, &br, 2.6, None);
+                }
+            }
+        }
+    } else if low.contains("terminal") || low.contains("powershell") || low.contains("wt") {
+        let box_r = Rect::new(cx - r * 0.98, cy - r * 0.84, r * 1.96, r * 1.68);
+        fill_solid_rect(dc, box_r, r * 0.30, Rgba::new(0.09, 0.11, 0.16, 0.98));
+        stroke_solid_rect(dc, box_r, r * 0.30, 1.0, Rgba::new(0.55, 0.72, 0.95, 0.55));
+        if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+            && let Ok(sink) = unsafe { geo.Open() }
+        {
+            unsafe {
+                sink.BeginFigure(vec2(cx - r * 0.52, cy - r * 0.28), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddLine(vec2(cx - r * 0.12, cy));
+                sink.AddLine(vec2(cx - r * 0.52, cy + r * 0.28));
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+            if unsafe { sink.Close() }.is_ok()
+                && let Ok(br) =
+                    unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.38, 0.88, 1.0, 0.98)), None) }
+            {
+                unsafe {
+                    dc.DrawGeometry(&geo, &br, 2.0, None);
+                }
+            }
+        }
+        fill_solid_rect(
+            dc,
+            Rect::new(cx + r * 0.04, cy + r * 0.16, r * 0.48, 2.2),
+            1.1,
+            Rgba::new(0.95, 0.97, 1.0, 0.95),
+        );
+    } else if low.contains("steam") {
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+            r,
+            Rgba::new(0.07, 0.18, 0.38, 0.98),
+        );
+        stroke_solid_rect(
+            dc,
+            Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+            r,
+            1.0,
+            Rgba::new(0.45, 0.74, 1.0, 0.55),
+        );
+        if let Ok(br) =
+            unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.95, 0.97, 1.0, 0.96)), None) }
+        {
+            unsafe {
+                dc.DrawLine(
+                    vec2(cx - r * 0.68, cy + r * 0.22),
+                    vec2(cx + r * 0.24, cy - r * 0.22),
+                    &br,
+                    3.0,
+                    None,
+                );
+            }
+        }
+        fill_solid_rect(
+            dc,
+            Rect::new(cx + r * 0.02, cy - r * 0.54, r * 0.62, r * 0.62),
+            r * 0.31,
+            Rgba::new(0.95, 0.97, 1.0, 0.98),
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx + r * 0.16, cy - r * 0.40, r * 0.34, r * 0.34),
+            r * 0.17,
+            Rgba::new(0.07, 0.18, 0.38, 0.98),
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.62, cy + r * 0.04, r * 0.44, r * 0.44),
+            r * 0.22,
+            Rgba::new(0.95, 0.97, 1.0, 0.96),
+        );
+    } else if low.contains("edge") {
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+            r,
+            Rgba::new(0.10, 0.68, 0.92, 0.98),
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.7, cy - r * 0.9, r * 1.4, r * 0.9),
+            r * 0.45,
+            Rgba::new(0.22, 0.88, 0.64, 0.95),
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.24, cy - r * 0.24, r * 0.76, r * 0.76),
+            r * 0.38,
+            Rgba::new(0.06, 0.20, 0.42, 0.92),
+        );
+    } else if low.contains("spotify") {
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+            r,
+            Rgba::new(0.12, 0.84, 0.38, 0.98),
+        );
+        for (dy, w) in [(-r * 0.28, r * 1.05), (r * 0.02, r * 0.86), (r * 0.30, r * 0.66)] {
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - w * 0.5, cy + dy, w, 1.9),
+                0.95,
+                Rgba::new(0.05, 0.14, 0.07, 0.95),
+            );
+        }
+    } else if low.contains("explorer") {
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.9, cy - r * 0.72, r * 0.8, r * 0.44),
+            2.5,
+            Rgba::new(0.90, 0.62, 0.12, 1.0),
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.9, cy - r * 0.44, r * 1.8, r * 1.24),
+            4.0,
+            Rgba::new(1.0, 0.80, 0.26, 1.0),
+        );
+    } else {
+        // Futuristic neon squircle prism fallback (never plain text).
+        let box_r = Rect::new(cx - r * 0.86, cy - r * 0.86, r * 1.72, r * 1.72);
+        fill_solid_rect(dc, box_r, r * 0.42, palette.accent.with_alpha(0.32));
+        stroke_solid_rect(dc, box_r, r * 0.42, 1.3, palette.accent.with_alpha(0.92));
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - 3.5, cy - 3.5, 7.0, 7.0),
+            3.5,
+            Rgba::new(0.98, 0.99, 1.0, 0.95),
+        );
+    }
+}
+
+fn draw_button_icon(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    icon: GlassButtonIcon,
+    rect: Rect,
+    color: Rgba,
+    accent: Rgba,
+) {
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    let half = (rect.w.min(rect.h) * 0.34).clamp(6.0, 9.5);
+    match icon {
+        GlassButtonIcon::None => {}
+        GlassButtonIcon::Prev => {
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - half * 0.88, cy - half * 0.72, 2.4, half * 1.44),
+                1.2,
+                color,
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (cx + half * 0.82, cy - half * 0.72),
+                (cx - half * 0.42, cy),
+                (cx + half * 0.82, cy + half * 0.72),
+                color,
+            );
+        }
+        GlassButtonIcon::Next => {
+            fill_triangle(
+                dc,
+                factory,
+                (cx - half * 0.82, cy - half * 0.72),
+                (cx + half * 0.42, cy),
+                (cx - half * 0.82, cy + half * 0.72),
+                color,
+            );
+            fill_solid_rect(
+                dc,
+                Rect::new(cx + half * 0.62, cy - half * 0.72, 2.4, half * 1.44),
+                1.2,
+                color,
+            );
+        }
+        GlassButtonIcon::Play => {
+            fill_triangle(
+                dc,
+                factory,
+                (cx - half * 0.56, cy - half * 0.82),
+                (cx + half * 0.86, cy),
+                (cx - half * 0.56, cy + half * 0.82),
+                color,
+            );
+        }
+        GlassButtonIcon::Pause => {
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - half * 0.62, cy - half * 0.76, half * 0.42, half * 1.52),
+                1.8,
+                color,
+            );
+            fill_solid_rect(
+                dc,
+                Rect::new(cx + half * 0.20, cy - half * 0.76, half * 0.42, half * 1.52),
+                1.8,
+                color,
+            );
+        }
+        GlassButtonIcon::SoundOn => {
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - half * 0.90, cy - half * 0.34, half * 0.42, half * 0.68),
+                1.2,
+                color,
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (cx - half * 0.56, cy - half * 0.32),
+                (cx - half * 0.04, cy - half * 0.76),
+                (cx - half * 0.04, cy + half * 0.76),
+                color,
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (cx - half * 0.56, cy + half * 0.32),
+                (cx - half * 0.04, cy + half * 0.76),
+                (cx - half * 0.56, cy - half * 0.32),
+                color,
+            );
+            for (dx, h) in [(half * 0.28, half * 0.68), (half * 0.68, half * 1.22)] {
+                fill_solid_rect(dc, Rect::new(cx + dx, cy - h * 0.5, 2.0, h), 1.0, accent);
+            }
+        }
+        GlassButtonIcon::SoundOff => {
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - half * 0.88, cy - half * 0.34, half * 0.40, half * 0.68),
+                1.2,
+                color.with_alpha(0.75),
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (cx - half * 0.56, cy - half * 0.32),
+                (cx - half * 0.08, cy - half * 0.72),
+                (cx - half * 0.08, cy + half * 0.72),
+                color.with_alpha(0.75),
+            );
+            fill_diag_x(
+                dc,
+                factory,
+                cx + half * 0.48,
+                cy,
+                half * 0.34,
+                1.0,
+                Rgba::new(1.0, 0.42, 0.46, 0.96),
+            );
+        }
+        GlassButtonIcon::Back | GlassButtonIcon::PagePrev => {
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    sink.BeginFigure(vec2(cx + half * 0.32, cy - half * 0.68), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddLine(vec2(cx - half * 0.42, cy));
+                    sink.AddLine(vec2(cx + half * 0.32, cy + half * 0.68));
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 2.1, None);
+                    }
+                }
+            }
+            if icon == GlassButtonIcon::Back {
+                fill_solid_rect(
+                    dc,
+                    Rect::new(cx - half * 0.32, cy - 1.05, half * 1.12, 2.1),
+                    1.0,
+                    color,
+                );
+            }
+        }
+        GlassButtonIcon::PageNext => {
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    sink.BeginFigure(vec2(cx - half * 0.32, cy - half * 0.68), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddLine(vec2(cx + half * 0.42, cy));
+                    sink.AddLine(vec2(cx - half * 0.32, cy + half * 0.68));
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 2.1, None);
+                    }
+                }
+            }
+        }
+        GlassButtonIcon::Up => {
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    sink.BeginFigure(vec2(cx - half * 0.64, cy - half * 0.08), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddLine(vec2(cx, cy - half * 0.72));
+                    sink.AddLine(vec2(cx + half * 0.64, cy - half * 0.08));
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 2.1, None);
+                    }
+                }
+            }
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - 1.05, cy - half * 0.62, 2.1, half * 1.38),
+                1.0,
+                color,
+            );
+        }
+        GlassButtonIcon::Close => {
+            fill_diag_x(dc, factory, cx, cy, half * 0.54, 1.15, color);
+        }
+        GlassButtonIcon::Drives => {
+            for dy in [-half * 0.52, half * 0.14] {
+                let drect = Rect::new(cx - half * 0.84, cy + dy, half * 1.68, half * 0.54);
+                stroke_solid_rect(dc, drect, 2.2, 1.4, color);
+                fill_solid_rect(
+                    dc,
+                    Rect::new(drect.right() - 5.0, drect.center().y - 1.4, 2.8, 2.8),
+                    1.4,
+                    accent,
+                );
+            }
+        }
+        GlassButtonIcon::Wifi => {
+            let wy = cy + half * 0.52;
+            fill_solid_rect(dc, Rect::new(cx - 1.8, wy - 1.8, 3.6, 3.6), 1.8, accent);
+            for rad in [half * 0.58, half * 1.05] {
+                if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { geo.Open() }
+                {
+                    unsafe {
+                        sink.BeginFigure(vec2(cx - rad * 0.72, wy - rad * 0.68), D2D1_FIGURE_BEGIN_HOLLOW);
+                        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                            point1: vec2(cx - rad * 0.25, wy - rad * 1.15),
+                            point2: vec2(cx + rad * 0.25, wy - rad * 1.15),
+                            point3: vec2(cx + rad * 0.72, wy - rad * 0.68),
+                        });
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    if unsafe { sink.Close() }.is_ok()
+                        && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(color), None) }
+                    {
+                        unsafe {
+                            dc.DrawGeometry(&geo, &br, 1.6, None);
+                        }
+                    }
+                }
+            }
+        }
+        GlassButtonIcon::Bluetooth => {
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    sink.BeginFigure(vec2(cx - half * 0.42, cy - half * 0.42), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddLine(vec2(cx + half * 0.42, cy + half * 0.42));
+                    sink.AddLine(vec2(cx, cy + half * 0.84));
+                    sink.AddLine(vec2(cx, cy - half * 0.84));
+                    sink.AddLine(vec2(cx + half * 0.42, cy - half * 0.42));
+                    sink.AddLine(vec2(cx - half * 0.42, cy + half * 0.42));
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(accent), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 1.6, None);
+                    }
+                }
+            }
+        }
+        GlassButtonIcon::Send => {
+            fill_triangle(
+                dc,
+                factory,
+                (cx - half * 0.78, cy - half * 0.66),
+                (cx + half * 0.84, cy),
+                (cx - half * 0.78, cy + half * 0.66),
+                accent,
+            );
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - half * 0.60, cy - 0.9, half * 0.78, 1.8),
+                0.9,
+                Rgba::new(0.05, 0.08, 0.14, 0.85),
+            );
+        }
+        GlassButtonIcon::Spark => {
+            fill_triangle(
+                dc,
+                factory,
+                (cx, cy - half * 0.92),
+                (cx + half * 0.28, cy),
+                (cx, cy + half * 0.92),
+                accent,
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (cx, cy - half * 0.92),
+                (cx - half * 0.28, cy),
+                (cx, cy + half * 0.92),
+                accent,
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (cx - half * 0.92, cy),
+                (cx, cy - half * 0.28),
+                (cx + half * 0.92, cy),
+                color,
+            );
+            fill_triangle(
+                dc,
+                factory,
+                (cx - half * 0.92, cy),
+                (cx, cy + half * 0.28),
+                (cx + half * 0.92, cy),
+                color,
+            );
+        }
+    }
 }
 
 fn fill_solid_rect(dc: &ID2D1DeviceContext, rect: Rect, radius: f32, color: Rgba) {
@@ -937,15 +1495,32 @@ pub fn paint_card_content(
                     palette.rim_top.with_alpha(0.22),
                 );
             }
-            let txt_rect = chip.rect.inset(6.0, 0.0);
-            text.draw_text(
-                dc,
-                &text.body_medium,
-                &chip.label,
-                txt_rect,
-                palette.fg_primary,
-                TextAlign::Center,
-            );
+            if !chip.label.is_empty() {
+                let txt_rect = chip.rect.inset(6.0, 0.0);
+                text.draw_text(
+                    dc,
+                    &text.body_medium,
+                    &chip.label,
+                    txt_rect,
+                    palette.fg_primary,
+                    TextAlign::Center,
+                );
+            } else {
+                let icon_size = (chip.rect.w.min(chip.rect.h) - 12.0).clamp(18.0, 24.0);
+                let icon_rect = Rect::new(
+                    chip.rect.center().x - icon_size * 0.5,
+                    chip.rect.center().y - icon_size * 0.5 - if chip.active { 1.0 } else { 0.0 },
+                    icon_size,
+                    icon_size,
+                );
+                let drawn = chip
+                    .icon
+                    .as_deref()
+                    .is_some_and(|bmp| draw_icon_bitmap(dc, bmp, icon_rect));
+                if !drawn {
+                    draw_fallback_app_icon(dc, factory, &chip.app_id, icon_rect, palette);
+                }
+            }
         }
         return Ok(());
     }
@@ -1471,22 +2046,45 @@ pub fn paint_panel_content(
                 dc.DrawGeometry(&geo, &brush, 1.0, None);
             }
         }
-        text.draw_text(
-            dc,
-            &text.body_medium,
-            &btn.label,
-            Rect::new(br.x + 12.0, br.y + 5.0, (br.w - 24.0).max(20.0), 19.0),
-            palette.fg_primary,
-            TextAlign::Left,
-        );
-        text.draw_text(
-            dc,
-            &text.caption,
-            &btn.detail,
-            Rect::new(br.x + 12.0, br.y + 23.0, (br.w - 24.0).max(20.0), 15.0),
-            palette.fg_secondary,
-            TextAlign::Left,
-        );
+        if btn.icon != GlassButtonIcon::None && btn.label.is_empty() {
+            let fg = if btn.active || btn.hovered {
+                palette.fg_primary
+            } else {
+                palette.fg_secondary
+            };
+            draw_button_icon(dc, factory, btn.icon, br, fg, palette.accent);
+        } else {
+            let tx = if btn.icon != GlassButtonIcon::None {
+                draw_button_icon(
+                    dc,
+                    factory,
+                    btn.icon,
+                    Rect::new(br.x + 12.0, br.center().y - 10.0, 20.0, 20.0),
+                    palette.fg_primary,
+                    palette.accent,
+                );
+                br.x + 38.0
+            } else {
+                br.x + 12.0
+            };
+            let tw = (br.right() - 10.0 - tx).max(20.0);
+            text.draw_text(
+                dc,
+                &text.body_medium,
+                &btn.label,
+                Rect::new(tx, br.y + 5.0, tw, 19.0),
+                palette.fg_primary,
+                TextAlign::Left,
+            );
+            text.draw_text(
+                dc,
+                &text.caption,
+                &btn.detail,
+                Rect::new(tx, br.y + 23.0, tw, 15.0),
+                palette.fg_secondary,
+                TextAlign::Left,
+            );
+        }
     }
 
     Ok(())

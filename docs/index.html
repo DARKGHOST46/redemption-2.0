@@ -369,6 +369,7 @@
         <span>Redemption 2.0</span>
       </a>
       <nav>
+        <a href="#trailer">Trailer</a>
         <a href="#showcase">UI Showcase</a>
         <a href="#features">Features</a>
         <a href="#architecture">Architecture</a>
@@ -389,18 +390,36 @@
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/DARKGHOST46/redemption-2.0/releases/tag/v2.0.0">Download v2.0.0</a>
+        <a class="btn btn-ghost" href="#trailer">&#9654; Watch Trailer</a>
         <a class="btn btn-ghost" href="#showcase">See MoState™ &amp; Qwen3</a>
         <a class="btn btn-ghost" href="#beta">BETA Status &amp; Roadmap</a>
       </div>
     </div>
 
     <div class="metrics">
-      <div class="metric glass"><div class="val">~1.8 MiB</div><div class="lbl">Portable stripped binary</div></div>
-      <div class="metric glass"><div class="val">~10 ms</div><div class="lbl">8-stage Direct2D glass render</div></div>
+      <div class="metric glass"><div class="val">1.96 MiB</div><div class="lbl">Portable stripped binary</div></div>
+      <div class="metric glass"><div class="val">~9.4 ms</div><div class="lbl">8-stage Direct2D glass render</div></div>
       <div class="metric glass"><div class="val">10 crates</div><div class="lbl">Isolated Rust workspace</div></div>
-      <div class="metric glass"><div class="val">74 tests</div><div class="lbl">0 clippy warnings</div></div>
+      <div class="metric glass"><div class="val">78 tests</div><div class="lbl">0 clippy warnings</div></div>
       <div class="metric glass"><div class="val">0 MB</div><div class="lbl">Idle AI RAM / VRAM</div></div>
     </div>
+
+    <section id="trailer">
+      <h2>Official Beta Trailer</h2>
+      <p class="sub">Real Direct2D / DirectWrite UI captures, Apple-style kinetic typography, and a synchronized stereo soundtrack with MoState™ whoosh SFX.</p>
+      <div class="showcase glass">
+        <div class="frame">
+          <video id="trailer-video" controls playsinline preload="metadata" poster="assets/trailer-poster.png" style="width:100%;height:auto;display:block;background:#060911;">
+            <source src="assets/redemption-trailer.mp4" type="video/mp4" />
+            Your browser does not support HTML5 video.
+          </video>
+          <div class="caption" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <span><strong>0:28 · 1080p 60fps</strong> — Real Direct2D UI + Kinetic Typography + Whoosh SFX</span>
+            <a href="assets/redemption-trailer.mp4" download style="color:var(--gold);font-weight:650;text-decoration:none;">Download MP4 ↓</a>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section id="showcase">
       <h2>Real Direct2D UI Showcase</h2>
@@ -408,8 +427,8 @@
       <div class="showcase glass">
         <div class="tabs" role="tablist">
           <button class="tab-btn active" data-img="assets/preview-mostate.png" data-title="MoState™ Top-Center Dynamic Island" data-desc="Mini Fire-with-X logo + glowing bar, live YouTube/Spotify/Media tracking via Windows SMTC with inline Prev / Pause / Next controls, synthesized Whoosh SFX, Quick Settings option toggles, and smart auto-hide when an app is open with no background playback.">MoState™ Island</button>
-          <button class="tab-btn" data-img="assets/preview-qwen-chat.png" data-title="Guarded Qwen3 Windows Help Bot" data-desc="Dedicated 48&times;48 Fire-with-Q button opens offline multi-turn chat with 1-click Approve / Cancel actions. Hard Rust guardrails permanently lock out photos, videos, AppData, secrets, executables, and Windows system files.">Qwen3 Help Bot</button>
-          <button class="tab-btn" data-img="assets/preview-wifi.png" data-title="Inline Wi-Fi &amp; Bluetooth Flyouts" data-desc="Switches smoothly inline with spring animations instead of jumping away to Windows Settings — live networks when Location is enabled, or saved profiles for 1-click connect when Location is off.">Inline Wi-Fi Flyout</button>
+          <button class="tab-btn" data-img="assets/preview-qwen-chat.png" data-title="Direct Qwen3 Windows Help Bot" data-desc="Dedicated 48&times;48 Fire-with-Q button opens offline multi-turn chat backed by a deterministic Rust intent router. Locate Steam/apps, open files &amp; pictures in Windows viewer, read/write text files, and create/read/modify Word .docx docs immediately with zero prompt (Qwen3-1.7B is text-only; secrets, raw shells, executables &amp; OS writes stay hard-blocked).">Qwen3 Help Bot</button>
+          <button class="tab-btn" data-img="assets/preview-wifi.png" data-title="Live Connected Wi-Fi &amp; Bluetooth Flyouts" data-desc="Shows your currently connected network/device first alongside all actively detected nearby Wi-Fi networks &amp; Bluetooth devices via Win32 inquiry scan — no unrelated saved-profile dump.">Inline Wi-Fi &amp; BT</button>
           <button class="tab-btn" data-img="assets/preview-intelligence.png" data-title="System Intelligence Center + Qwen3 AI" data-desc="Live CPU &amp; RAM sparklines, composite Impact scores (S0–S100), sustained memory-leak detection, Startup Audit, Optimize, and on-demand Explain AI.">Intelligence Center</button>
           <button class="tab-btn" data-img="assets/preview-explorer.png" data-title="This PC File Explorer" data-desc="Starts directly at live disks with capacity bars (turning red at &ge;88% used), Quick Folders, and paginated visual file tiles backed by IFileOperation.">This PC Explorer</button>
           <button class="tab-btn" data-img="assets/preview-tray.png" data-title="System Tray &amp; Quick Settings" data-desc="Miniature Direct2D overflow, Wi-Fi &amp; Bluetooth indicators, running app switcher, MoState™ Island &amp; Whoosh SFX toggles, Dark/Light theme, autostart checkmark, and Replace Taskbar switch.">Tray &amp; Quick Settings</button>
@@ -470,7 +489,7 @@
           <tbody>
             <tr><td><strong>Memory &amp; FFI safety</strong></td><td><code>#![forbid(unsafe_code)]</code> enforced on all 8 upper crates; FFI isolated in <code>platform</code> and <code>glass</code>.</td></tr>
             <tr><td><strong>AV / SmartScreen clean</strong></td><td>No packers/UPX, no DLL injection, no <code>Shell_TrayWnd</code> spoofing, no global keyboard hooks, no SQLite notification scraping.</td></tr>
-            <tr><td><strong>Help Bot guardrails</strong></td><td>No raw shells; photos, videos, <code>AppData</code>, keys/secrets, executables &amp; OS dirs hard-blocked in Rust; every action requires <strong>1-click Approve</strong> and deletes go to Recycle Bin.</td></tr>
+            <tr><td><strong>Help Bot guardrails</strong></td><td>No raw shells; OS system writes, <code>AppData</code>, executables &amp; keys/secrets hard-blocked in Rust. Productive file/Steam/picture open, text read/write &amp; Word <code>.docx</code> run directly; deletes (Recycle Bin) &amp; startup disables keep a 1-click guard.</td></tr>
             <tr><td><strong>Loopback-only AI</strong></td><td>Dedicated <code>http_post_loopback</code> rejects every host outside <code>127.0.0.1</code>; zero external telemetry.</td></tr>
             <tr><td><strong>Taskbar &amp; process safety</strong></td><td>Critical OS PIDs locked; panic hook + <code>Drop</code> guard always restore the native Windows taskbar on exit.</td></tr>
           </tbody>
@@ -485,7 +504,7 @@
           <h2 style="margin:0;font-size:1.35rem;">Active Beta — More Coming</h2>
         </div>
         <p style="margin:0;color:var(--muted);font-size:0.94rem;">
-          Redemption 2.0 is a working beta release, not the final product. Latest additions: <strong>MoState™</strong> top-center Dynamic Island (with mini Fire-with-X logo, YouTube/Spotify SMTC controls, synthesized Whoosh SFX, Quick Settings option toggles &amp; smart auto-hide when apps are open with no background playback), guarded Qwen3 Help Bot, and inline Wi-Fi/Bluetooth flyouts. Next queued: live DXGI/PDH GPU, disk &amp; network collectors, per-app resource budgets, stutter correlation timelines, and Authenticode release signing.
+          Redemption 2.0 is a working beta release, not the final product. Latest additions: <strong>icon-only running software dock</strong> (real Windows icons for Chrome, VS Code, Terminal, Steam &amp; more), <strong>futuristic vector icon controls</strong>, <strong>MoState™</strong> top-center Dynamic Island (mini Fire-with-X logo, YouTube/Spotify SMTC controls, synthesized Whoosh SFX &amp; smart auto-hide), GPU <strong>ping ripple animations + crystalline ping SFX</strong>, live connected/detected Wi-Fi &amp; Bluetooth flyouts, direct Qwen3 Help Bot file/Steam/picture-open/text &amp; <strong>Word <code>.docx</code></strong> tools, and our 1080p 60fps trailer. Next queued: live DXGI/PDH GPU, disk &amp; network collectors, per-app resource budgets, stutter correlation timelines, and Authenticode release signing.
         </p>
       </div>
     </section>

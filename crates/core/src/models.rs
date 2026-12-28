@@ -13,6 +13,13 @@ pub struct MonitorInfo {
     pub primary: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconBitmap {
+    pub width: u32,
+    pub height: u32,
+    pub premul_bgra: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowSummary {
     pub id: u64,
@@ -22,6 +29,8 @@ pub struct WindowSummary {
     pub monitor_id: String,
     pub minimized: bool,
     pub elevated: bool,
+    #[serde(default)]
+    pub exe_path: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

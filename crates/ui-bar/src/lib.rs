@@ -5,8 +5,8 @@
 pub mod controller;
 
 pub use controller::{
-    BarAction, BarChip, BarController, BarScene, BarSnapshot, FloatingPanel, IslandCard, OpenPanel,
-    PanelButton, PanelListRow, PanelSparkline, PanelStatRow, PanelTile, TileKind, TraySubview,
+    BarAction, BarChip, BarController, BarScene, BarSnapshot, ButtonIcon, FloatingPanel, IslandCard,
+    OpenPanel, PanelButton, PanelListRow, PanelSparkline, PanelStatRow, PanelTile, TileKind, TraySubview,
 };
 
 use velvet_core::config::{BarLayout, Config, Edge};
@@ -60,7 +60,7 @@ impl BarLayoutEngine {
         let entries: [(BarIslandKind, f32); 8] = [
             (BarIslandKind::Start, 48.0),
             (BarIslandKind::AiChat, 48.0),
-            (BarIslandKind::Apps, apps_width.clamp(160.0, 460.0)),
+            (BarIslandKind::Apps, apps_width.clamp(52.0, 460.0)),
             (BarIslandKind::Pill, pill_w),
             (BarIslandKind::Weather, 96.0),
             (BarIslandKind::SystemStats, 158.0),

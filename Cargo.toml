@@ -22,6 +22,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 thiserror = "2"
+miniz_oxide = "0.8"
 windows-core = "=0.62.2"
 windows-numerics = "0.3.1"
 
@@ -41,6 +42,7 @@ features = [
   "UI",
   "UI_Composition",
   "UI_Composition_Desktop",
+  "Win32_Devices_Bluetooth",
   "Win32_Foundation",
   "Win32_Graphics_Direct2D",
   "Win32_Graphics_Direct2D_Common",

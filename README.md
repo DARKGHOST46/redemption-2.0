@@ -24,7 +24,18 @@
   <img alt="License" src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-blue" />
 </p>
 
-> **BETA Notice:** Redemption 2.0 is actively evolving. Core liquid-glass shell, deterministic Rust watcher, persistent alert journal, and offline Qwen3-1.7B Live Chat work today; live DXGI/PDH GPU, disk, and network collectors plus deeper workflow polish are in progress.
+> **BETA Notice:** Redemption 2.0 is actively evolving. Core liquid-glass shell, icon-only running software dock, futuristic vector icon controls, deterministic Rust watcher, persistent alert journal, MoState™ Dynamic Island, live connected/detected Wi-Fi &amp; Bluetooth flyouts, and offline Qwen3-1.7B Live Chat (with direct file/Steam/picture open, text read/write &amp; Word `.docx` support) work today; live DXGI/PDH GPU, disk, and network collectors plus deeper workflow polish are in progress.
+
+---
+
+## Official Trailer (0:28 · 1080p 60fps)
+
+<p align="center">
+  <a href="https://darkghost46.github.io/redemption-2.0/#trailer">
+    <img src="docs/assets/trailer-poster.png" width="94%" alt="Watch the Redemption 2.0 1080p60 trailer" />
+  </a><br />
+  <sub><a href="https://darkghost46.github.io/redemption-2.0/#trailer"><strong>▶ Watch the full 1080p 60fps trailer on the live landing page</strong></a> — real Direct2D UI captures, kinetic typography, and synchronized stereo soundtrack with MoState™ whoosh SFX. Reproducible source in <a href="trailer/"><code>trailer/</code></a> (Remotion 4) and live screen-capture helper in <a href="packaging/record-live-ui.ps1"><code>packaging/record-live-ui.ps1</code></a> (FFmpeg).</sub>
+</p>
 
 ---
 
@@ -38,8 +49,8 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
 </p>
 
 <p align="center">
-  <img src="docs/assets/preview-qwen-chat.png" width="94%" alt="Qwen3 Windows Help Bot with Approve/Cancel guardrails" /><br />
-  <sub><strong>Fire-with-Q Mini Squircle + Guarded Windows Help Bot</strong> — click the flame-with-Q icon beside Start to chat offline with Qwen3-1.7B and approve safe Windows/file actions with 1 click. Photos, videos, AppData, secrets, executables, and system files are permanently locked out in Rust.</sub>
+  <img src="docs/assets/preview-qwen-chat.png" width="94%" alt="Qwen3 Windows Help Bot with direct Steam, file, picture viewer, and Word .docx support" /><br />
+  <sub><strong>Fire-with-Q Mini Squircle + Direct Windows Help Bot</strong> — click the flame-with-Q icon beside Start to chat offline with Qwen3-1.7B or execute instant file tasks: locate Steam/apps, open folders &amp; pictures in Windows Photos, read/write text files, and create/read/modify Word <code>.docx</code> documents with zero confirmation prompts. Raw shells, OS system writes, executables, and credentials/secrets stay hard-blocked in Rust (note: <code>Qwen3-1.7B</code> is text-only, so it opens pictures for viewing rather than analyzing pixels).</sub>
 </p>
 
 <table>
@@ -75,16 +86,17 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
 
 ## Key Features
 
-- **8-Stage Physically Inspired Thick Glass:** Dual-layer SDF shadow, underside thickness bevel lip, 3-stop tint over Windows 11 `HostBackdrop + GaussianBlur(24) + Saturation`, internal ambient occlusion, caustic top sheen, chromatic edge dispersion glint, anti-banding micro-grain, and machined triple-rim specular bevel. Renders offscreen in **~9.3 ms** on hardware DirectComposition.
-- **MoState™ Top-Center Dynamic Island (Toggleable Option + Whoosh SFX):** Adaptive obsidian liquid-glass capsule featuring the mini **Fire-with-X** logo and live accent bar. Tracks **YouTube** (including Chrome/Edge/Brave/Firefox tabs), **Spotify**, and system media via WinRT `GlobalSystemMediaTransportControls` with inline **`Prev / Pause-Play / Next`** controls, focus timers, Qwen3 AI status, and watcher alerts. **Smart visibility:** hides automatically when an app window is open and reappears on the Desktop or whenever media plays in the background. Includes a pure-Rust synthesized in-memory **Whoosh SFX** (~220 ms PCM WAV via `PlaySoundW`, zero external audio files) and persistent **MoState™ Island** + **Whoosh SFX** toggles in Quick Settings (`[mostate]` in `config.toml`).
+- **8-Stage Physically Inspired Thick Glass:** Dual-layer SDF shadow, underside thickness bevel lip, 3-stop tint over Windows 11 `HostBackdrop + GaussianBlur(24) + Saturation`, internal ambient occlusion, caustic top sheen, chromatic edge dispersion glint, anti-banding micro-grain, and machined triple-rim specular bevel. Renders offscreen in **~9.4 ms** on hardware DirectComposition.
+- **Icon-Only Apps Dock & Futuristic Icon Controls:** Displays up to 8 open applications as compact `34 × 34` icon-only squircle tiles (extracting live native Windows icons with crisp Direct2D vector fallbacks for Chrome, VS Code, Terminal, Steam, Edge, Spotify, and Explorer) and replaces wordy media/navigation labels with luminous vector icons (`Prev`, `Pause/Play`, `Next`, `Sound`, `Back`, `Up`, `Close`, `Drives`, `Wi-Fi`, `Bluetooth`, `Send`, `Spark`).
+- **MoState™ Top-Center Dynamic Island (Toggleable Option + Whoosh SFX):** Adaptive obsidian liquid-glass capsule featuring the mini **Fire-with-X** logo and live accent bar. Tracks **YouTube** (including Chrome/Edge/Brave/Firefox tabs), **Spotify**, and system media via WinRT `GlobalSystemMediaTransportControls` with icon-only inline playback controls, focus timers, Qwen3 AI status, and watcher alerts. **Smart visibility:** hides automatically when an app window is open and reappears on the Desktop or whenever media plays in the background. Includes a pure-Rust synthesized in-memory **Whoosh SFX** (~220 ms PCM WAV via `PlaySoundW`, zero external audio files) and persistent **MoState™ Island** + **Whoosh SFX** toggles in Quick Settings (`[mostate]` in `config.toml`).
 - **Auto-Collapsing Fire-with-X Side Orb:** With `auto_hide` enabled, opening apps smoothly clears the bottom strip and reveals a crisp `44 × 44` circular logo orb. Click to expand the 8-island bar anytime.
-- **Fire-with-Q Mini Squircle & Guarded Windows Help Bot:** Dedicated `48 × 48` glowing flame-with-**Q** button beside Start opens a multi-turn offline live chat & Windows Help Bot (`Qwen3-1.7B Q4_K_M`, `127.0.0.1:18421`, `--ctx-size 2048`, `/no_think`, `120s` idle auto-unload). Every proposed file/Windows action requires **1-click `✓ Approve / ✕ Cancel`** and is hard-blocked in Rust from touching **photos, videos, AppData, credentials/secrets, executables, raw shells, or Windows system files** (deletes use Recycle Bin only).
-- **Morphic Spring Animations & Inline Wi-Fi/Bluetooth Flyouts:** Switching panels, windows, and inline tray views (`Wi-Fi`, `Bluetooth`, `Overview`) plays GPU-accelerated spring `Scale`, `Offset`, and `Opacity` transitions (respecting `reduced_motion`). Wi-Fi shows live networks when Windows Location is enabled, or saved profiles with 1-click connect when Location is off.
+- **Fire-with-Q Mini Squircle & Direct Windows Help Bot:** Dedicated `48 × 48` glowing flame-with-**Q** button beside Start opens a multi-turn offline live chat & Windows Help Bot (`Qwen3-1.7B Q4_K_M`, `127.0.0.1:18421`, `--ctx-size 2048`, `/no_think`, `120s` idle auto-unload) backed by a deterministic Rust intent router (`detect_direct_intent`) so direct commands execute **immediately with zero LLM formatting flakiness and zero confirmation prompts**: locating Steam/app/file folders, opening files & pictures in default Windows viewers, reading `.txt`/`.docx` documents, writing/appending text files, and creating/modifying Word `.docx` files via pure safe-Rust OOXML (`docx.rs` + `miniz_oxide`). `RecycleFile`/`DisableStartup` keep a 1-click guard, and **raw shells (`cmd`/`powershell`/`regedit`), OS system writes, executables, and secrets/credentials (`.ssh`, `.env`, keys, passwords)** remain hard-blocked in Rust.
+- **Morphic Spring Animations, Ping Ripples & Live Wi-Fi/Bluetooth Flyouts:** Switching panels, windows, and inline tray views (`Wi-Fi`, `Bluetooth`, `Overview`) plays GPU-accelerated spring `Scale`, `Offset`, `Opacity`, and expanding concentric **squircle ping ripple** animations with pure-Rust synthesized **whoosh + ping SFX** (respecting `reduced_motion` and the `Whoosh SFX` toggle). Wi-Fi shows your **currently connected** network first (using `Get-NetConnectionProfile` fallback when Location blocks `netsh wlan`) followed by actively detected nearby networks — never dumping disconnected saved profiles; Bluetooth uses Win32 `BluetoothFindFirstDevice` with background inquiry scanning to show **Connected**, **Available** (discovered nearby), and **Paired** devices.
 - **System Tray (`^`, Wi-Fi, Bluetooth):** Clean miniature Direct2D status icons opening live running app controls plus allowlisted `ms-settings:network-wifi` and `ms-settings:bluetooth` actions.
 - **Windows Explorer-Style `::ThisPC`:** Front view starts at live drives (`C:`, `D:`, `E:`, removable drives) with capacity bars, quick folders, and a paginated 4×3 visual tile grid backed by `IFileOperation`.
 - **System Intelligence Center:** Impact scoring (`0..=100`), CPU/RAM spike explanations, sustained memory-leak watch (`≥ 4` strictly climbing samples, `+24 MiB`), HKCU Startup App analyzer with backed-up safe disable, risk tiers (`Safe` / `Caution` / `Protected`), and one-click **Smart Optimize** (`%LOCALAPPDATA%\Temp` stale files > 24h, never auto-kills critical services).
 - **Local-First Weather & Keyboard-First Search:** Offline cached weather (`weather.json`) with opt-in TLS `WinHTTP` refresh to Open-Meteo, plus fuzzy Start Menu launcher with built-in inline calculator and direct **Redemption Qwen3 AI** command.
-- **Portable & Defender-Safe:** Runs directly with zero installer (`Redemption-2.0.exe`, **~1.8 MiB** stripped, zero packers/UPX), optional **Run with Windows** checkmark (`HKCU\...\Run\RedemptionShell`), and panic/drop-safe automatic native taskbar restoration (`--restore`).
+- **Portable & Defender-Safe:** Runs directly with zero installer (`Redemption-2.0.exe`, **1.96 MiB** stripped, zero packers/UPX), optional **Run with Windows** checkmark (`HKCU\...\Run\RedemptionShell`), and panic/drop-safe automatic native taskbar restoration (`--restore`).
 
 ---
 
@@ -141,7 +153,7 @@ cargo build --release -p velvet-shell-host --bin Redemption
 | `--taskmgr` / `--explorer` / `--search` / `--weather` | Open directly to that squircle panel |
 | `--ai-status` | Verify installed `Qwen3-1.7B-Q4_K_M.gguf` + `llama-server.exe` status & pinned SHA-256 |
 | `--probe` | Inspect monitors, windows, drives, DPAPI, backdrop mode, and Direct2D render time |
-| `--export-previews <dir>` | Render real Direct2D/DirectWrite BGRA UI previews |
+| `--export-previews <dir> [w] [h]` | Render real Direct2D/DirectWrite BGRA UI previews (default `1280x640`, supports `1920x1080`) |
 | `--restore` | Restore native Windows taskbar visibility |
 | `--self-check` | Verify pure domain crates offline |
 

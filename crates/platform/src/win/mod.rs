@@ -8,6 +8,7 @@ pub mod coexistence;
 pub mod dpapi;
 pub mod files;
 pub mod http;
+pub mod icons;
 pub mod launcher;
 pub mod media;
 pub mod monitors;
@@ -22,10 +23,14 @@ pub use coexistence::{
 };
 pub use files::optimize_safe_temp;
 pub use http::{http_get_loopback, http_post_loopback, https_get};
+pub use icons::extract_window_icon;
 pub use launcher::{DiscoveredApp, discover_start_menu_apps, open_https_url, open_path, open_settings_uri};
 pub use media::{MediaCommand, MediaMonitor, classify_media_source, upgrade_browser_youtube};
-pub use network::{WifiNetwork, connect_wifi_ssid, list_bluetooth_devices, list_wifi_networks};
-pub use sound::{build_whoosh_wav, play_whoosh_sound};
+pub use network::{
+    BluetoothDeviceEntry, WifiNetwork, connect_wifi_ssid, current_wifi_connection, list_bluetooth_devices,
+    list_bluetooth_devices_ex, list_wifi_networks,
+};
+pub use sound::{build_ping_wav, build_whoosh_wav, play_ping_sound, play_whoosh_sound};
 pub use windows::foreground_window_id;
 
 use crate::{

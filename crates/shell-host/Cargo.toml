@@ -21,6 +21,7 @@ velvet-taskmgr.workspace = true
 velvet-explorer.workspace = true
 velvet-weather.workspace = true
 serde_json.workspace = true
+miniz_oxide.workspace = true
 
 [lints]
 workspace = true

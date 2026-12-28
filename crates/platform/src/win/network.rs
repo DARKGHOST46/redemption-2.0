@@ -1,21 +1,27 @@
-//! Safe read-only Wi-Fi and Bluetooth helpers for Redemption 2.0's inline tray flyouts.
+//! Live read-only Wi-Fi and Bluetooth helpers for Redemption 2.0's inline tray flyouts.
 //!
 //! Zero admin elevation required:
-//! - Wi-Fi calls `netsh wlan show networks mode=bssid` (`CREATE_NO_WINDOW`). On Windows 11 systems
-//!   where Location permission is disabled, it transparently falls back to saved profiles via
-//!   `netsh wlan show profiles` and reports `location_blocked = true`.
-//! - Bluetooth reads paired device names directly from `HKLM\...\BTHPORT\Parameters\Devices`
-//!   (no subprocess, zero shell bloat).
+//! - Wi-Fi detects the **currently connected** network via `netsh wlan show interfaces` (falling
+//!   back to `Get-NetConnectionProfile` when Windows Location permission blocks `WlanQueryInterface`)
+//!   and lists **all actively detected, unconnected networks** from `netsh wlan show networks mode=bssid`
+//!   (sorted by signal strength descending, never dumping unrelated saved profiles).
+//! - Bluetooth enumerates **connected**, **discovered nearby**, and **paired** devices via Win32
+//!   `BluetoothFindFirstDevice` / `BluetoothFindNextDevice`, with an async inquiry helper so the
+//!   flyout opens instantaneously while discovering nearby devices in the background.
 
 use crate::PlatformError;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
+use windows::Win32::Devices::Bluetooth::{
+    BLUETOOTH_DEVICE_INFO, BLUETOOTH_DEVICE_SEARCH_PARAMS, BluetoothFindDeviceClose,
+    BluetoothFindFirstDevice, BluetoothFindNextDevice,
+};
 use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_BINARY, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW,
     RegOpenKeyExW, RegQueryValueExW,
 };
-use windows_core::{HSTRING, PWSTR, w};
+use windows_core::{BOOL, HSTRING, PWSTR, w};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -23,41 +29,106 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub struct WifiNetwork {
     pub ssid: String,
     pub detail: String,
+    pub connected: bool,
     pub saved_only: bool,
 }
 
-fn run_netsh(args: &[&str]) -> Result<String, PlatformError> {
-    let output = Command::new("netsh")
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BluetoothDeviceEntry {
+    pub name: String,
+    pub detail: String,
+    pub connected: bool,
+    pub discovered: bool,
+}
+
+fn run_cmd(program: &str, args: &[&str]) -> Result<String, PlatformError> {
+    let output = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| PlatformError::Other(format!("netsh failed: {e}")))?;
+        .map_err(|e| PlatformError::Other(format!("{program} failed: {e}")))?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Lists live available Wi-Fi networks when permitted, or falls back to saved profiles if Windows
-/// Location permission is disabled. Returns `(entries, location_blocked)`.
-pub fn list_wifi_networks() -> (Vec<WifiNetwork>, bool) {
-    if let Ok(out) = run_netsh(&["wlan", "show", "networks", "mode=bssid"]) {
-        let low = out.to_ascii_lowercase();
-        if !low.contains("location permission") && !low.contains("requires elevation") {
-            let live = parse_live_networks(&out);
-            if !live.is_empty() {
-                return (live, false);
-            }
-        } else if let Ok(prof_out) = run_netsh(&["wlan", "show", "profiles"]) {
-            return (parse_saved_profiles(&prof_out), true);
-        }
-    }
-    if let Ok(prof_out) = run_netsh(&["wlan", "show", "profiles"]) {
-        return (parse_saved_profiles(&prof_out), true);
-    }
-    (Vec::new(), true)
+fn run_netsh(args: &[&str]) -> Result<String, PlatformError> {
+    run_cmd("netsh", args)
 }
 
-/// Connects to an already-known Wi-Fi SSID (rejects control characters and invalid names).
+/// Returns the currently connected Wi-Fi `(ssid, signal_opt)` using `netsh` when permitted,
+/// falling back to `Get-NetConnectionProfile` when Windows Location blocks `WlanQueryInterface`.
+pub fn current_wifi_connection() -> Option<(String, Option<String>)> {
+    if let Ok(out) = run_netsh(&["wlan", "show", "interfaces"])
+        && let Some(conn) = parse_connected_interface(&out)
+    {
+        return Some(conn);
+    }
+    if let Ok(out) = run_cmd(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -like '*Wi-Fi*' -or $_.InterfaceAlias -like '*Wireless*' -or $_.InterfaceAlias -like '*WLAN*' } | Select-Object -First 1 -ExpandProperty Name",
+        ],
+    ) {
+        let name = out.lines().map(str::trim).find(|l| !l.is_empty());
+        if let Some(ssid) = name {
+            return Some((ssid.to_string(), None));
+        }
+    }
+    None
+}
+
+/// Lists the currently connected Wi-Fi network first followed by all actively detected unconnected
+/// networks sorted by signal strength descending. Does **not** dump disconnected saved profiles.
+/// Returns `(entries, location_blocked)`.
+pub fn list_wifi_networks() -> (Vec<WifiNetwork>, bool) {
+    let connected = current_wifi_connection();
+    let mut results = Vec::new();
+    let mut location_blocked = false;
+
+    if let Some((ref ssid, ref sig)) = connected {
+        let detail = match sig {
+            Some(s) => format!("Connected · {s}"),
+            None => "Connected".to_string(),
+        };
+        results.push(WifiNetwork {
+            ssid: ssid.clone(),
+            detail,
+            connected: true,
+            saved_only: false,
+        });
+    }
+
+    if let Ok(out) = run_netsh(&["wlan", "show", "networks", "mode=bssid"]) {
+        let low = out.to_ascii_lowercase();
+        if low.contains("location permission") || low.contains("requires elevation") {
+            location_blocked = true;
+        } else {
+            let mut live = parse_live_networks(&out);
+            live.retain(|n| {
+                connected
+                    .as_ref()
+                    .is_none_or(|(cs, _)| !cs.eq_ignore_ascii_case(&n.ssid))
+            });
+            live.sort_by_key(|n| std::cmp::Reverse(parse_signal_pct(&n.detail)));
+            for n in live {
+                if !results.iter().any(|r| r.ssid.eq_ignore_ascii_case(&n.ssid)) {
+                    results.push(n);
+                }
+            }
+        }
+    } else {
+        location_blocked = true;
+    }
+
+    results.truncate(10);
+    (results, location_blocked)
+}
+
+/// Connects to a detected or known Wi-Fi SSID (rejects control characters and invalid names).
 pub fn connect_wifi_ssid(ssid: &str) -> Result<(), PlatformError> {
     let clean = ssid.trim();
     if clean.is_empty() || clean.len() > 64 || clean.chars().any(|c| c.is_control() || c == '"') {
@@ -83,8 +154,90 @@ pub fn connect_wifi_ssid(ssid: &str) -> Result<(), PlatformError> {
     }
 }
 
-/// Enumerates paired Bluetooth device names from `HKLM\...\BTHPORT\Parameters\Devices` (read-only).
-pub fn list_bluetooth_devices() -> Vec<String> {
+/// Enumerates connected, discovered, and paired Bluetooth devices via Win32 `BluetoothFindFirstDevice`.
+/// Pass `active_inquiry = true` on a background thread to scan for nearby unconnected devices.
+pub fn list_bluetooth_devices_ex(active_inquiry: bool) -> Vec<BluetoothDeviceEntry> {
+    let mut devices = Vec::new();
+    let params = BLUETOOTH_DEVICE_SEARCH_PARAMS {
+        dwSize: size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
+        fReturnAuthenticated: BOOL(1),
+        fReturnRemembered: BOOL(1),
+        fReturnUnknown: BOOL(1),
+        fReturnConnected: BOOL(1),
+        fIssueInquiry: BOOL(i32::from(active_inquiry)),
+        cTimeoutMultiplier: if active_inquiry { 2 } else { 0 },
+        hRadio: windows::Win32::Foundation::HANDLE::default(),
+    };
+    let mut info = BLUETOOTH_DEVICE_INFO {
+        dwSize: size_of::<BLUETOOTH_DEVICE_INFO>() as u32,
+        ..Default::default()
+    };
+
+    if let Ok(handle) = unsafe { BluetoothFindFirstDevice(&params, &mut info) } {
+        loop {
+            let end = info
+                .szName
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(info.szName.len());
+            let name = String::from_utf16_lossy(&info.szName[..end]).trim().to_string();
+            if !name.is_empty() && !devices.iter().any(|d: &BluetoothDeviceEntry| d.name == name) {
+                let connected = info.fConnected.as_bool();
+                let paired = info.fAuthenticated.as_bool() || info.fRemembered.as_bool();
+                let (detail, discovered) = if connected {
+                    ("Connected".to_string(), false)
+                } else if !paired {
+                    ("Available".to_string(), true)
+                } else {
+                    ("Paired".to_string(), false)
+                };
+                devices.push(BluetoothDeviceEntry {
+                    name,
+                    detail,
+                    connected,
+                    discovered,
+                });
+            }
+            if unsafe { BluetoothFindNextDevice(handle, &mut info) }.is_err() {
+                break;
+            }
+        }
+        unsafe {
+            let _ = BluetoothFindDeviceClose(handle);
+        }
+    }
+
+    if devices.is_empty() {
+        for name in read_bt_registry_devices() {
+            devices.push(BluetoothDeviceEntry {
+                name,
+                detail: "Paired".to_string(),
+                connected: false,
+                discovered: false,
+            });
+        }
+    }
+
+    // Order: Connected first -> Available (discovered nearby) -> Paired (not connected).
+    devices.sort_by_key(|d| {
+        if d.connected {
+            0u8
+        } else if d.discovered {
+            1u8
+        } else {
+            2u8
+        }
+    });
+    devices.truncate(10);
+    devices
+}
+
+/// Fast non-blocking Bluetooth snapshot (connected + cached/paired devices).
+pub fn list_bluetooth_devices() -> Vec<BluetoothDeviceEntry> {
+    list_bluetooth_devices_ex(false)
+}
+
+fn read_bt_registry_devices() -> Vec<String> {
     let root_path = HSTRING::from(r"SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Devices");
     let mut root_key = HKEY::default();
     if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, &root_path, Some(0), KEY_READ, &mut root_key) }.is_err() {
@@ -156,6 +309,48 @@ pub fn list_bluetooth_devices() -> Vec<String> {
     devices
 }
 
+fn parse_connected_interface(output: &str) -> Option<(String, Option<String>)> {
+    let mut is_connected = false;
+    let mut ssid: Option<String> = None;
+    let mut signal: Option<String> = None;
+    for line in output.lines() {
+        let t = line.trim();
+        if t.starts_with("State")
+            && let Some((_, val)) = t.split_once(':')
+        {
+            is_connected = val.trim().eq_ignore_ascii_case("connected");
+        } else if t.starts_with("SSID")
+            && !t.starts_with("BSSID")
+            && let Some((_, val)) = t.split_once(':')
+        {
+            let s = val.trim();
+            if !s.is_empty() {
+                ssid = Some(s.to_string());
+            }
+        } else if t.starts_with("Signal")
+            && let Some((_, val)) = t.split_once(':')
+        {
+            let s = val.trim();
+            if !s.is_empty() {
+                signal = Some(s.to_string());
+            }
+        }
+    }
+    if is_connected {
+        ssid.map(|s| (s, signal))
+    } else {
+        None
+    }
+}
+
+fn parse_signal_pct(detail: &str) -> u32 {
+    detail
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|s| !s.is_empty())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
 fn parse_live_networks(output: &str) -> Vec<WifiNetwork> {
     let mut out = Vec::new();
     let mut current_ssid: Option<String> = None;
@@ -171,6 +366,7 @@ fn parse_live_networks(output: &str) -> Vec<WifiNetwork> {
                 out.push(WifiNetwork {
                     ssid,
                     detail: current_sig.take().unwrap_or_else(|| "Available".to_string()),
+                    connected: false,
                     saved_only: false,
                 });
             }
@@ -189,32 +385,9 @@ fn parse_live_networks(output: &str) -> Vec<WifiNetwork> {
         out.push(WifiNetwork {
             ssid,
             detail: current_sig.unwrap_or_else(|| "Available".to_string()),
+            connected: false,
             saved_only: false,
         });
-    }
-    out.truncate(8);
-    out
-}
-
-fn parse_saved_profiles(output: &str) -> Vec<WifiNetwork> {
-    let mut out = Vec::new();
-    for line in output.lines() {
-        let t = line.trim();
-        if (t.contains("All User Profile") || t.contains("User Profile"))
-            && let Some((_, val)) = t.split_once(':')
-        {
-            let ssid = val.trim().to_string();
-            if !ssid.is_empty() && !out.iter().any(|n: &WifiNetwork| n.ssid == ssid) {
-                out.push(WifiNetwork {
-                    ssid,
-                    detail: "Saved · Click".to_string(),
-                    saved_only: true,
-                });
-            }
-        }
-        if out.len() >= 8 {
-            break;
-        }
     }
     out
 }
@@ -224,18 +397,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_live_wifi_and_saved_profiles() {
-        let live =
-            "SSID 1 : HomeFiber\n    Signal             : 84%\nSSID 2 : Cafe\n    Signal             : 52%\n";
-        let parsed = parse_live_networks(live);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].ssid, "HomeFiber");
-        assert_eq!(parsed[0].detail, "Signal 84%");
+    fn parses_connected_interface_and_live_unconnected_networks() {
+        let iface = "    State                  : connected\n    SSID                   : HomeFiber\n    BSSID                  : aa:bb:cc:dd:ee:ff\n    Signal                 : 92%\n";
+        let conn = parse_connected_interface(iface).expect("connected iface");
+        assert_eq!(conn.0, "HomeFiber");
+        assert_eq!(conn.1.as_deref(), Some("92%"));
 
-        let profs = "    All User Profile     : GT Neo 5\n    All User Profile     : D-Link\n";
-        let saved = parse_saved_profiles(profs);
-        assert_eq!(saved.len(), 2);
-        assert_eq!(saved[1].ssid, "D-Link");
-        assert!(saved[1].saved_only);
+        let live = "SSID 1 : HomeFiber\n    Signal             : 92%\nSSID 2 : Cafe\n    Signal             : 52%\nSSID 3 : Office-5G\n    Signal             : 78%\n";
+        let mut parsed = parse_live_networks(live);
+        parsed.retain(|n| n.ssid != conn.0);
+        parsed.sort_by_key(|n| std::cmp::Reverse(parse_signal_pct(&n.detail)));
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].ssid, "Office-5G");
+        assert_eq!(parsed[0].detail, "Signal 78%");
+        assert_eq!(parsed[1].ssid, "Cafe");
     }
 }

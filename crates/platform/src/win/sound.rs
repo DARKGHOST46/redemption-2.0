@@ -82,6 +82,58 @@ pub fn build_whoosh_wav() -> Vec<u8> {
     wav
 }
 
+/// Synthesizes a crystalline sonar/glass ping WAV buffer (mono, 16-bit PCM, ~180 ms).
+pub fn build_ping_wav() -> Vec<u8> {
+    let duration_ms = 180u32;
+    let num_samples = (SAMPLE_RATE * duration_ms / 1000) as usize;
+    let mut raw = vec![0.0_f32; num_samples];
+
+    for (i, out) in raw.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let atk = (t / 0.003).min(1.0);
+        let f1 = (2.0 * std::f32::consts::PI * 1318.5 * t).sin() * 0.72 * (-t * 16.0).exp();
+        let f2 = (2.0 * std::f32::consts::PI * 2637.0 * t).sin() * 0.22 * (-t * 22.0).exp();
+        let f3 = (2.0 * std::f32::consts::PI * 3955.5 * t).sin() * 0.08 * (-t * 32.0).exp();
+        *out = atk * (f1 + f2 + f3);
+    }
+
+    let peak = raw.iter().fold(0.0_f32, |m, v| m.max(v.abs())).max(1e-4);
+    let gain = 0.32 / peak;
+    let data_bytes = (num_samples * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for s in raw {
+        let clamped = (s * gain).clamp(-1.0, 1.0);
+        wav.extend_from_slice(&((clamped * i16::MAX as f32) as i16).to_le_bytes());
+    }
+    wav
+}
+
+/// Plays the cached crystalline ping sound asynchronously without blocking the UI thread.
+pub fn play_ping_sound() {
+    static PING_WAV: OnceLock<Vec<u8>> = OnceLock::new();
+    let wav = PING_WAV.get_or_init(build_ping_wav);
+    unsafe {
+        let _ = PlaySoundW(
+            PCWSTR(wav.as_ptr().cast::<u16>()),
+            None,
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        );
+    }
+}
+
 /// Plays the cached whoosh sound effect asynchronously without blocking the UI thread.
 pub fn play_whoosh_sound() {
     static WHOOSH_WAV: OnceLock<Vec<u8>> = OnceLock::new();
@@ -118,5 +170,25 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(peak > 5_000 && peak < 20_000, "unexpected peak amplitude: {peak}");
+    }
+
+    #[test]
+    fn ping_wav_has_valid_riff_header_and_bounded_samples() {
+        let wav = build_ping_wav();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[12..16], b"fmt ");
+        assert_eq!(&wav[36..40], b"data");
+        let data_len = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
+        assert_eq!(wav.len(), 44 + data_len);
+        assert!(data_len > 10_000);
+        let peak = wav[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(peak > 5_000 && peak < 20_000, "unexpected ping peak: {peak}");
     }
 }

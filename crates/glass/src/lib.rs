@@ -13,8 +13,9 @@ pub mod scene;
 pub mod win;
 
 pub use scene::{
-    GlassButtonView, GlassCardView, GlassChipView, GlassGlyph, GlassListRowView, GlassPanelView, GlassScene,
-    GlassSparklineView, GlassStatBarView, GlassTileKind, GlassTileView, OverlayCommand, OverlayEvent,
+    GlassButtonIcon, GlassButtonView, GlassCardView, GlassChipView, GlassGlyph, GlassListRowView,
+    GlassPanelView, GlassScene, GlassSparklineView, GlassStatBarView, GlassTileKind, GlassTileView,
+    OverlayCommand, OverlayEvent,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

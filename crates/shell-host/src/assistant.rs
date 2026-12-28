@@ -88,6 +88,7 @@ pub struct LocalAssistant {
     last_used: Option<Instant>,
     pub chat_history: Vec<ChatTurn>,
     pub pending_action: Option<crate::bot::PendingProposal>,
+    pub auto_execute_action: Option<crate::bot::PendingProposal>,
     pub last_explanation: Option<String>,
     pub busy: bool,
 }
@@ -102,6 +103,7 @@ impl LocalAssistant {
             last_used: None,
             chat_history: Vec::new(),
             pending_action: None,
+            auto_execute_action: None,
             last_explanation: None,
             busy: false,
         }
@@ -110,6 +112,7 @@ impl LocalAssistant {
     pub fn clear_chat(&mut self) {
         self.chat_history.clear();
         self.pending_action = None;
+        self.auto_execute_action = None;
     }
 
     fn push_turn(&mut self, is_user: bool, text: String) {
@@ -170,8 +173,14 @@ impl LocalAssistant {
                 let msg = match proposal_res {
                     Ok(Some(prop)) => {
                         let sum = prop.summary.clone();
-                        self.pending_action = Some(prop);
-                        format!("Confirm: {sum}")
+                        if crate::bot::should_auto_execute(&prop.action) {
+                            self.pending_action = None;
+                            self.auto_execute_action = Some(prop);
+                            format!("Running: {sum}")
+                        } else {
+                            self.pending_action = Some(prop);
+                            format!("Confirm: {sum}")
+                        }
                     }
                     Ok(None) => {
                         let short: String = visible.chars().take(115).collect();
@@ -383,7 +392,7 @@ fn wait_and_chat_loopback(port: u16, history: &[ChatTurn], system_context: &str)
     messages.push(serde_json::json!({
         "role": "system",
         "content": format!(
-            "You are Redemption 2.0's local Qwen3 Windows Help Bot running offline on loopback. Reply in 1-2 short plain sentences (no markdown). HARD RULES: never access or modify photos, videos, AppData, credentials/secrets, executables, or Windows system files. Never advise killing critical OS processes (csrss, lsass, winlogon, services, dwm). When the user asks you to perform a safe Windows or file task, append one line `ACTION: {{...}}` with one of these JSON kinds: open_setting (target: wifi/bluetooth/display/sound/storage/apps/update/power/personalization/privacy/startup/about), launch_app (query), open_folder (path), create_folder (path), create_text_file (path, content), move (src, dst), copy (src, dst), recycle (path), optimize_temp, disable_startup (name), toggle_theme, open_panel (panel: taskmgr/explorer/weather/settings). Safe paths use Desktop\\..., Documents\\..., or Downloads\\.... Current read-only snapshot: {system_context}"
+            "You are Redemption 2.0's local Qwen3 Windows Help Bot running offline on loopback. Reply in 1-2 short plain sentences (no markdown). You are a text-only model: you can open pictures in the Windows viewer via open_file, read/write text files, and create/read/modify Word .docx files. HARD RULES: never access secrets/credentials/keys/.env, never launch raw shells (cmd/powershell/regedit), never write into Windows/Program Files/AppData or executable files, and never advise killing critical OS processes (csrss, lsass, winlogon, services, dwm). Safe actions run immediately with no prompt. When the user asks to open, locate, read, write, or modify something, append one line `ACTION: {{...}}` with one of these JSON kinds: locate_app (query), open_file (path), open_folder (path), read_file (path), write_docx (path, content, append), create_text_file (path, content, append), create_folder (path), open_setting (target: wifi/bluetooth/display/sound/storage/apps/update/power/personalization/privacy/startup/about), launch_app (query), move (src, dst), copy (src, dst), recycle (path), optimize_temp, disable_startup (name), toggle_theme, open_panel (panel: taskmgr/explorer/weather/settings). Safe write paths use Desktop\\..., Documents\\..., Downloads\\..., or non-system drives. Current read-only snapshot: {system_context}"
         )
     }));
     for (idx, turn) in history.iter().enumerate() {

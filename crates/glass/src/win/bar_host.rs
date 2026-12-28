@@ -6,7 +6,7 @@
 
 use crate::GlassError;
 use crate::scene::{GlassCardView, GlassPanelView, GlassScene, OverlayCommand, OverlayEvent};
-use crate::win::d2d_path::create_composition_squircle_clip;
+use crate::win::d2d_path::{build_squircle_geometry, create_composition_squircle_clip};
 use crate::win::device::GlassDevice;
 use crate::win::effect::BackdropEffect;
 use crate::win::text::{TextEngine, paint_card_content, paint_panel_content};
@@ -27,6 +27,7 @@ use windows::UI::Composition::{
     CompositionGraphicsDevice, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
 };
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_EXCLUDED_FROM_PEEK, DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute,
@@ -301,6 +302,9 @@ struct HostState {
     backdrop_brush: Option<CompositionBrush>,
     cards: Vec<InteractiveVisual>,
     panel: Option<InteractivePanelVisual>,
+    ping_visual: Option<SpriteVisual>,
+    ping_surface: Option<CompositionDrawingSurface>,
+    ping_px: (i32, i32),
     visible: bool,
     input_hwnd: HWND,
     display_hwnd: HWND,
@@ -509,6 +513,9 @@ impl HostState {
 
         let card_ids_match = self.cards.len() == scene.cards.len()
             && self.cards.iter().zip(&scene.cards).all(|(v, c)| v.id == c.id);
+        let prev_was_orb = self.cards.iter().any(|c| c.id == 99);
+        let now_has_orb = scene.cards.iter().any(|c| c.id == 99);
+        let mut pending_ping: Option<(SquircleSpec, Rgba)> = None;
 
         if !card_ids_match {
             let animate_in = stagger_in || !self.cards.is_empty();
@@ -521,6 +528,16 @@ impl HostState {
                     .InsertAtTop(&vis.container)
                     .map_err(|e| GlassError::BackendUnavailable(format!("InsertAtTop(card): {e}")))?;
                 self.cards.push(vis);
+            }
+            if let Some(ping_vis) = &self.ping_visual {
+                let _ = ping_vis.SetOpacity(0.0);
+                let _ = children.InsertAtTop(ping_vis);
+            }
+            if animate_in && prev_was_orb != now_has_orb {
+                let ping_target = scene.cards.iter().find(|c| c.id == 99 || c.id == 98 || c.id == 1);
+                if let Some(target) = ping_target {
+                    pending_ping = Some((target.spec, Rgba::new(1.0, 0.52, 0.16, 1.0)));
+                }
             }
         } else {
             // Update every persistent island visual in-place so nothing flashes on ticks or hovers.
@@ -608,6 +625,14 @@ impl HostState {
 
                 if active_changed {
                     self.animate_morph_pulse(&self.cards[idx].container, 0.93, 0.0, 0.80);
+                    if card.active {
+                        let ping_color = if matches!(card.id, 1 | 98 | 99) {
+                            Rgba::new(1.0, 0.52, 0.16, 1.0)
+                        } else {
+                            self.palette.accent
+                        };
+                        pending_ping = Some((card.spec, ping_color));
+                    }
                 }
                 if hover_changed || (geometry_changed && card.hovered) {
                     self.cards[idx].hovered = card.hovered;
@@ -733,6 +758,10 @@ impl HostState {
                     self.device.trim_idle_resources();
                 }
             }
+        }
+
+        if let Some((ping_spec, ping_color)) = pending_ping {
+            self.trigger_ping_ripple(ping_spec, ping_color);
         }
 
         self.update_input_region(&scene);
@@ -1018,6 +1047,112 @@ impl HostState {
         }
     }
 
+    fn trigger_ping_ripple(&mut self, spec: SquircleSpec, color: Rgba) {
+        if self.motion.squircle_expand().is_none() {
+            return;
+        }
+        let local = self.local_rect(spec.rect);
+        let scale = self.monitor.scale_factor.max(0.5);
+        let target_px = surface_px(local, scale);
+
+        if self.ping_visual.is_none() || self.ping_surface.is_none() {
+            let Ok(surface) = self.comp_gfx.CreateDrawingSurface(
+                Size {
+                    Width: target_px.0 as f32,
+                    Height: target_px.1 as f32,
+                },
+                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                DirectXAlphaMode::Premultiplied,
+            ) else {
+                return;
+            };
+            let Ok(brush) = self.compositor.CreateSurfaceBrushWithSurface(&surface) else {
+                return;
+            };
+            let _ = brush.SetStretch(CompositionStretch::Fill);
+            let Ok(vis) = self.compositor.CreateSpriteVisual() else {
+                return;
+            };
+            let _ = vis.SetBrush(&brush);
+            let _ = vis.SetOpacity(0.0);
+            self.ping_surface = Some(surface);
+            self.ping_visual = Some(vis);
+            self.ping_px = target_px;
+        }
+
+        let local_spec = SquircleSpec::new(
+            Rect::new(SHADOW_PAD, SHADOW_PAD, local.w, local.h),
+            spec.clamped_radius(),
+            spec.clamped_smoothing(),
+        );
+        let factory = self.device.factory();
+        if let Some(surface) = &self.ping_surface {
+            let c = color.clamped();
+            let _ = repaint_surface_in_place(surface, &mut self.ping_px, target_px, scale, |dc| {
+                if let Ok(geo) = build_squircle_geometry(factory, local_spec) {
+                    let halo = D2D1_COLOR_F {
+                        r: c.r,
+                        g: c.g,
+                        b: c.b,
+                        a: 0.36,
+                    };
+                    let core = D2D1_COLOR_F {
+                        r: (c.r + 0.25).min(1.0),
+                        g: (c.g + 0.25).min(1.0),
+                        b: (c.b + 0.25).min(1.0),
+                        a: 0.96,
+                    };
+                    if let Ok(br) = unsafe { dc.CreateSolidColorBrush(&halo, None) } {
+                        unsafe {
+                            dc.DrawGeometry(&geo, &br, 4.0, None);
+                        }
+                    }
+                    if let Ok(br) = unsafe { dc.CreateSolidColorBrush(&core, None) } {
+                        unsafe {
+                            dc.DrawGeometry(&geo, &br, 1.8, None);
+                        }
+                    }
+                }
+                Ok(())
+            });
+        }
+
+        if let Some(vis) = &self.ping_visual {
+            let w = local.w + SHADOW_PAD * 2.0;
+            let h = local.h + SHADOW_PAD * 2.0;
+            let _ = vis.SetSize(Vector2 { X: w, Y: h });
+            let _ = vis.SetOffset(Vector3 {
+                X: local.x - SHADOW_PAD,
+                Y: local.y - SHADOW_PAD,
+                Z: 0.0,
+            });
+            let _ = vis.SetCenterPoint(Vector3 {
+                X: w * 0.5,
+                Y: h * 0.5,
+                Z: 0.0,
+            });
+            if let Ok(children) = self.root.Children() {
+                let _ = children.Remove(vis);
+                let _ = children.InsertAtTop(vis);
+            }
+            for axis in ["Scale.X", "Scale.Y"] {
+                if let Ok(anim_s) = self.compositor.CreateScalarKeyFrameAnimation() {
+                    let _ = anim_s.InsertKeyFrame(0.0, 0.96);
+                    let _ = anim_s.InsertKeyFrame(1.0, 1.24);
+                    let _ = anim_s.SetDuration(time_span(Duration::from_millis(340)));
+                    let _ = vis.StartAnimation(&HSTRING::from(axis), &anim_s);
+                }
+            }
+            if let Ok(anim_o) = self.compositor.CreateScalarKeyFrameAnimation() {
+                let _ = anim_o.InsertKeyFrame(0.0, 0.92);
+                let _ = anim_o.InsertKeyFrame(0.35, 0.60);
+                let _ = anim_o.InsertKeyFrame(1.0, 0.0);
+                let _ = anim_o.SetDuration(time_span(Duration::from_millis(360)));
+                let _ = vis.StartAnimation(&HSTRING::from("Opacity"), &anim_o);
+            }
+        }
+    }
+
     fn animate_hover(&self, container: &ContainerVisual, card: &GlassCardView) {
         let local = self.local_rect(card.spec.rect);
         let target_y = if card.hovered { local.y - 2.5 } else { local.y };
@@ -1250,6 +1385,9 @@ pub fn run_interactive_overlay(
         backdrop_brush,
         cards: Vec::new(),
         panel: None,
+        ping_visual: None,
+        ping_surface: None,
+        ping_px: (0, 0),
         visible: false,
         input_hwnd,
         display_hwnd,
