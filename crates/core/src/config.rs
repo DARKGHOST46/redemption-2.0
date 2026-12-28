@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum BarLayout {
     #[default]
+    Continuous,
     FloatingIslands,
     FullWidth,
     LeftAligned,
@@ -46,7 +47,7 @@ pub struct BarConfig {
 impl Default for BarConfig {
     fn default() -> Self {
         Self {
-            layout: BarLayout::FloatingIslands,
+            layout: BarLayout::Continuous,
             edge: Edge::Bottom,
             auto_hide: true,
             per_monitor: true,
@@ -129,6 +130,25 @@ impl Default for MoStateConfig {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileConfig {
+    pub name: String,
+    pub avatar_path: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompanionConfig {
+    pub enabled: bool,
+}
+
+impl Default for CompanionConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -136,6 +156,8 @@ pub struct Config {
     pub locale: String,
     pub bar: BarConfig,
     pub mostate: MoStateConfig,
+    pub profile: ProfileConfig,
+    pub companion: CompanionConfig,
     pub motion: MotionConfig,
     pub security: SecurityConfig,
     pub weather: WeatherConfig,
@@ -148,6 +170,8 @@ impl Default for Config {
             locale: "en".to_string(),
             bar: BarConfig::default(),
             mostate: MoStateConfig::default(),
+            profile: ProfileConfig::default(),
+            companion: CompanionConfig::default(),
             motion: MotionConfig::default(),
             security: SecurityConfig::default(),
             weather: WeatherConfig::default(),

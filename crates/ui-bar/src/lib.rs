@@ -6,7 +6,8 @@ pub mod controller;
 
 pub use controller::{
     BarAction, BarChip, BarController, BarScene, BarSnapshot, ButtonIcon, FloatingPanel, IslandCard,
-    OpenPanel, PanelButton, PanelListRow, PanelSparkline, PanelStatRow, PanelTile, TileKind, TraySubview,
+    OpenPanel, PanelButton, PanelListRow, PanelScrollbar, PanelSparkline, PanelStatRow, PanelTile, TileKind,
+    TraySubview,
 };
 
 use velvet_core::config::{BarLayout, Config, Edge};
@@ -57,7 +58,7 @@ impl BarLayoutEngine {
         };
 
         let pill_w = if pill.expanded { 244.0 } else { 176.0 };
-        let entries: [(BarIslandKind, f32); 9] = [
+        let entries: [(BarIslandKind, f32); 10] = [
             (BarIslandKind::Start, 48.0),
             (BarIslandKind::AiChat, 48.0),
             (BarIslandKind::AllApps, 48.0),
@@ -66,6 +67,7 @@ impl BarLayoutEngine {
             (BarIslandKind::Weather, 96.0),
             (BarIslandKind::SystemStats, 158.0),
             (BarIslandKind::QuickSettings, 108.0),
+            (BarIslandKind::Lang, 42.0),
             (BarIslandKind::Clock, 114.0),
         ];
 
@@ -73,6 +75,27 @@ impl BarLayoutEngine {
         let radius = bar.squircle_radius.clamp(0.0, h * 0.5);
 
         match bar.layout {
+            BarLayout::Continuous => {
+                let pad_x = 6.0_f32;
+                let inner_sum: f32 = entries.iter().map(|(_, w)| *w).sum();
+                let max_inner = (area.w - margin * 2.0 - pad_x * 2.0).max(0.0);
+                let scale = if inner_sum > max_inner && inner_sum > 0.0 {
+                    max_inner / inner_sum
+                } else {
+                    1.0
+                };
+                let scaled_inner = inner_sum * scale;
+                let mut x = area.x + (area.w - scaled_inner) * 0.5;
+                entries
+                    .into_iter()
+                    .map(|(kind, w)| {
+                        let iw = w * scale;
+                        let spec = SquircleSpec::new(Rect::new(x, y, iw, h), radius, smoothing);
+                        x += iw;
+                        (kind, spec)
+                    })
+                    .collect()
+            }
             BarLayout::FloatingIslands => {
                 let total_w: f32 =
                     entries.iter().map(|(_, w)| *w).sum::<f32>() + gap * (entries.len() - 1) as f32;
@@ -126,6 +149,43 @@ impl BarLayoutEngine {
             }
         }
     }
+
+    /// Returns the single unified capsule bounding rect when `config.bar.layout == BarLayout::Continuous`.
+    pub fn compute_bar_shell(
+        config: &Config,
+        islands: &[(BarIslandKind, SquircleSpec)],
+    ) -> Option<SquircleSpec> {
+        if config.bar.layout != BarLayout::Continuous || islands.is_empty() {
+            return None;
+        }
+        let min_x = islands
+            .iter()
+            .map(|(_, s)| s.rect.x)
+            .fold(f32::INFINITY, f32::min);
+        let max_r = islands
+            .iter()
+            .map(|(_, s)| s.rect.right())
+            .fold(f32::NEG_INFINITY, f32::max);
+        let y = islands[0].spec_y();
+        let h = islands[0].1.rect.h;
+        let pad_x = 6.0_f32;
+        let radius = config.bar.squircle_radius.clamp(0.0, h * 0.5);
+        let smoothing = config.bar.squircle_smoothing.clamp(0.0, 1.0);
+        Some(SquircleSpec::new(
+            Rect::new(min_x - pad_x, y, (max_r - min_x) + pad_x * 2.0, h),
+            radius,
+            smoothing,
+        ))
+    }
+}
+
+trait SpecY {
+    fn spec_y(&self) -> f32;
+}
+impl SpecY for (BarIslandKind, SquircleSpec) {
+    fn spec_y(&self) -> f32 {
+        self.1.rect.y
+    }
 }
 
 #[cfg(test)]
@@ -146,6 +206,7 @@ mod tests {
     fn all_layouts_stay_inside_work_area_with_squircle_smoothing() {
         let m = monitor();
         for layout in [
+            BarLayout::Continuous,
             BarLayout::FloatingIslands,
             BarLayout::FullWidth,
             BarLayout::LeftAligned,
@@ -153,7 +214,7 @@ mod tests {
             let mut cfg = Config::default();
             cfg.bar.layout = layout;
             let islands = BarLayoutEngine::compute_islands(&cfg, &m, &PillState::default());
-            assert_eq!(islands.len(), 9);
+            assert_eq!(islands.len(), 10);
             for (_, spec) in &islands {
                 assert!(
                     m.work_area.contains_rect(&spec.rect),
@@ -161,6 +222,16 @@ mod tests {
                     spec.rect
                 );
                 assert!((spec.smoothing - cfg.bar.squircle_smoothing).abs() < 1e-6);
+            }
+            if layout == BarLayout::Continuous {
+                let shell = BarLayoutEngine::compute_bar_shell(&cfg, &islands).expect("continuous shell");
+                assert!(m.work_area.contains_rect(&shell.rect));
+                for pair in islands.windows(2) {
+                    assert!(
+                        (pair[0].1.rect.right() - pair[1].1.rect.x).abs() < 0.01,
+                        "segments must sit flush with zero gap in continuous bar"
+                    );
+                }
             }
         }
     }

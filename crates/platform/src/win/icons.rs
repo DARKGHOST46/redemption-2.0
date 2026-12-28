@@ -3,6 +3,7 @@
 //! Uses documented Win32 `SHGetFileInfoW`, `WM_GETICON`, `GetClassLongPtrW`, and `GetDIBits` APIs
 //! with explicit RAII cleanup of every GDI handle and `HICON`.
 
+use std::path::{Path, PathBuf};
 use velvet_core::models::IconBitmap;
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -10,17 +11,20 @@ use windows::Win32::Graphics::Gdi::{
     GetDIBits, HBITMAP,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
-    SHGetFileInfoW, SIIGBF_BIGGERSIZEOK, SIIGBF_RESIZETOFIT,
+    FileOpenDialog, IFileOpenDialog, IShellItemImageFactory, SHCreateItemFromParsingName, SHFILEINFOW,
+    SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW, SIGDN_FILESYSPATH, SIIGBF_BIGGERSIZEOK, SIIGBF_RESIZETOFIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, GetIconInfo, HICON, ICON_BIG, ICON_SMALL,
     ICONINFO, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETICON,
 };
-use windows_core::HSTRING;
+use windows_core::{HSTRING, w};
 
 const ICON_SIZE: i32 = 32;
+const AVATAR_SIZE: i32 = 64;
 
 /// Extracts a `32×32` premultiplied BGRA bitmap for a running window or executable path.
 pub fn extract_window_icon(hwnd_id: u64, exe_path: Option<&str>) -> Option<IconBitmap> {
@@ -110,7 +114,7 @@ pub fn extract_shell_app_icon(launch_target: &str) -> Option<IconBitmap> {
                 )
                 .ok()?
         };
-        let bmp = hbitmap_to_premul_bgra(hbmp, None);
+        let bmp = hbitmap_to_premul_bgra(hbmp, None, ICON_SIZE);
         unsafe {
             let _ = DeleteObject(hbmp.into());
         }
@@ -119,7 +123,64 @@ pub fn extract_shell_app_icon(launch_target: &str) -> Option<IconBitmap> {
     extract_window_icon(0, Some(trimmed))
 }
 
-fn hbitmap_to_premul_bgra(hbmp: HBITMAP, mask: Option<HBITMAP>) -> Option<IconBitmap> {
+/// Loads a user-selected avatar image (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.ico`)
+/// into a `64×64` premultiplied BGRA bitmap via Windows Shell WIC codecs.
+pub fn load_avatar_bitmap(path: &Path) -> Option<IconBitmap> {
+    if !path.is_file() {
+        return None;
+    }
+    let _com = crate::win::ComGuard::init_sta().ok()?;
+    let path_w = HSTRING::from(path.as_os_str());
+    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&path_w, None).ok()? };
+    let hbmp = unsafe {
+        factory
+            .GetImage(
+                SIZE {
+                    cx: AVATAR_SIZE,
+                    cy: AVATAR_SIZE,
+                },
+                SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK,
+            )
+            .ok()?
+    };
+    let bmp = hbitmap_to_premul_bgra(hbmp, None, AVATAR_SIZE);
+    unsafe {
+        let _ = DeleteObject(hbmp.into());
+    }
+    bmp
+}
+
+/// Opens the native Windows image file picker (`IFileOpenDialog`) for customizing the profile avatar.
+pub fn pick_image_file() -> Option<PathBuf> {
+    let _com = crate::win::ComGuard::init_sta().ok()?;
+    let dialog: IFileOpenDialog =
+        unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()? };
+    let filter = [COMDLG_FILTERSPEC {
+        pszName: w!("Images"),
+        pszSpec: w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.ico"),
+    }];
+    unsafe {
+        let _ = dialog.SetTitle(w!("Choose Profile Picture — Redemption 2.0"));
+        let _ = dialog.SetFileTypes(&filter);
+        dialog.Show(None).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = pwstr.to_string().ok();
+        CoTaskMemFree(Some(pwstr.0.cast()));
+        s.map(PathBuf::from)
+    }
+}
+
+/// Returns the current Windows user name fallback when no custom display name is configured.
+pub fn default_user_name() -> String {
+    std::env::var("USERNAME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "User".to_string())
+}
+
+fn hbitmap_to_premul_bgra(hbmp: HBITMAP, mask: Option<HBITMAP>, size: i32) -> Option<IconBitmap> {
     if hbmp.is_invalid() {
         return None;
     }
@@ -131,8 +192,8 @@ fn hbitmap_to_premul_bgra(hbmp: HBITMAP, mask: Option<HBITMAP>) -> Option<IconBi
     let mut bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: ICON_SIZE,
-            biHeight: -ICON_SIZE, // top-down
+            biWidth: size,
+            biHeight: -size, // top-down
             biPlanes: 1,
             biBitCount: 32,
             biCompression: BI_RGB.0,
@@ -141,14 +202,14 @@ fn hbitmap_to_premul_bgra(hbmp: HBITMAP, mask: Option<HBITMAP>) -> Option<IconBi
         ..Default::default()
     };
 
-    let byte_len = (ICON_SIZE * ICON_SIZE * 4) as usize;
+    let byte_len = (size * size * 4) as usize;
     let mut pixels = vec![0u8; byte_len];
     let rows = unsafe {
         GetDIBits(
             hdc,
             hbmp,
             0,
-            ICON_SIZE as u32,
+            size as u32,
             Some(pixels.as_mut_ptr().cast()),
             &mut bmi,
             DIB_RGB_COLORS,
@@ -172,7 +233,7 @@ fn hbitmap_to_premul_bgra(hbmp: HBITMAP, mask: Option<HBITMAP>) -> Option<IconBi
                     hdc,
                     hmask,
                     0,
-                    ICON_SIZE as u32,
+                    size as u32,
                     Some(mask_buf.as_mut_ptr().cast()),
                     &mut bmi,
                     DIB_RGB_COLORS,
@@ -214,8 +275,8 @@ fn hbitmap_to_premul_bgra(hbmp: HBITMAP, mask: Option<HBITMAP>) -> Option<IconBi
     }
 
     Some(IconBitmap {
-        width: ICON_SIZE as u32,
-        height: ICON_SIZE as u32,
+        width: size as u32,
+        height: size as u32,
         premul_bgra: pixels,
     })
 }
@@ -224,7 +285,7 @@ fn hicon_to_premul_bgra(hicon: HICON) -> Option<IconBitmap> {
     let mut info = ICONINFO::default();
     unsafe { GetIconInfo(hicon, &mut info).ok()? };
     let mask = (!info.hbmMask.is_invalid()).then_some(info.hbmMask);
-    let result = hbitmap_to_premul_bgra(info.hbmColor, mask);
+    let result = hbitmap_to_premul_bgra(info.hbmColor, mask, ICON_SIZE);
     unsafe {
         if !info.hbmColor.is_invalid() {
             let _ = DeleteObject(info.hbmColor.into());

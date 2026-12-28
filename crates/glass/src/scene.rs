@@ -19,6 +19,12 @@ pub enum GlassGlyph {
     Sliders,
     Pulse,
     Clock,
+    CompanionCalm,
+    CompanionHappy,
+    CompanionThinking,
+    CompanionAlert,
+    CompanionBlink,
+    CompanionSleepy,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,6 +47,9 @@ pub enum GlassButtonIcon {
     Bluetooth,
     Send,
     Spark,
+    Power,
+    Restart,
+    Hibernate,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +74,8 @@ pub struct GlassCardView {
     pub pressed: bool,
     pub active: bool,
     pub accent_dot: bool,
+    pub docked: bool,
+    pub divider_left: bool,
     pub chips: Vec<GlassChipView>,
 }
 
@@ -134,23 +145,34 @@ pub struct GlassTileView {
     pub pressed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassScrollbarView {
+    pub track: Rect,
+    pub thumb_ratio: f32,
+    pub offset_ratio: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlassPanelView {
     pub id: u32,
     pub spec: SquircleSpec,
     pub title: String,
     pub subtitle: String,
+    pub rtl: bool,
+    pub header_avatar: Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
     pub search_query: Option<String>,
     pub sparklines: Vec<GlassSparklineView>,
     pub stats: Vec<GlassStatBarView>,
     pub rows: Vec<GlassListRowView>,
     pub tiles: Vec<GlassTileView>,
     pub buttons: Vec<GlassButtonView>,
+    pub scrollbar: Option<GlassScrollbarView>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GlassScene {
     pub visible: bool,
+    pub bar_shell: Option<SquircleSpec>,
     pub cards: Vec<GlassCardView>,
     pub panel: Option<GlassPanelView>,
 }
@@ -167,6 +189,7 @@ pub enum OverlayEvent {
     Enter,
     ArrowUp,
     ArrowDown,
+    MouseWheel(i32),
     KeyEscape,
     Tick1s,
 }

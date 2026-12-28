@@ -290,10 +290,20 @@ impl GlassDevice {
 
         let mut draw_err = None;
         if scene.visible {
-            for card in &scene.cards {
-                if let Err(err) = paint_card_content(&dc, &self.factory, &text, card, palette) {
+            if let Some(shell_spec) = scene.bar_shell {
+                let mut shell_layer = GlassBoxLayer::new(shell_spec, *palette);
+                shell_layer.elevation = 12.0;
+                shell_layer.rim_width = 1.15;
+                if let Err(err) = paint_squircle_layer(&dc, &self.factory, &shell_layer) {
                     draw_err = Some(err);
-                    break;
+                }
+            }
+            if draw_err.is_none() {
+                for card in &scene.cards {
+                    if let Err(err) = paint_card_content(&dc, &self.factory, &text, card, palette) {
+                        draw_err = Some(err);
+                        break;
+                    }
                 }
             }
             if draw_err.is_none()

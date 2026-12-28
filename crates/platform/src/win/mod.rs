@@ -13,6 +13,7 @@ pub mod launcher;
 pub mod media;
 pub mod monitors;
 pub mod network;
+pub mod power;
 pub mod sound;
 pub mod telemetry;
 pub mod windows;
@@ -23,7 +24,9 @@ pub use coexistence::{
 };
 pub use files::optimize_safe_temp;
 pub use http::{http_get_loopback, http_post_loopback, https_get};
-pub use icons::{extract_shell_app_icon, extract_window_icon};
+pub use icons::{
+    default_user_name, extract_shell_app_icon, extract_window_icon, load_avatar_bitmap, pick_image_file,
+};
 pub use launcher::{
     DiscoveredApp, discover_all_installed_apps, discover_start_menu_apps, launch_installed_app,
     open_https_url, open_path, open_settings_uri,
@@ -33,6 +36,7 @@ pub use network::{
     BluetoothDeviceEntry, WifiNetwork, connect_wifi_ssid, current_wifi_connection, list_bluetooth_devices,
     list_bluetooth_devices_ex, list_wifi_networks,
 };
+pub use power::{execute_power_action, is_hibernate_supported};
 pub use sound::{
     build_ping_wav, build_whoosh_wav, build_zing_wav, play_ping_sound, play_whoosh_sound, play_zing_sound,
 };

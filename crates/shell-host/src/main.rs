@@ -24,8 +24,8 @@ use velvet_core::squircle::{Rect, SquircleSpec};
 use velvet_explorer::ExplorerWorkspace;
 use velvet_glass::{
     GlassBoxLayer, GlassButtonIcon, GlassButtonView, GlassCardView, GlassChipView, GlassGlyph,
-    GlassListRowView, GlassPanelView, GlassScene, GlassSparklineView, GlassStatBarView, GlassTileKind,
-    GlassTileView, render_squircle_shadow_rgba,
+    GlassListRowView, GlassPanelView, GlassScene, GlassScrollbarView, GlassSparklineView, GlassStatBarView,
+    GlassTileKind, GlassTileView, render_squircle_shadow_rgba,
 };
 use velvet_motion::{MotionProfile, SquircleMorph};
 #[cfg(not(windows))]
@@ -196,6 +196,7 @@ fn glyph_for_island(kind: BarIslandKind) -> GlassGlyph {
         BarIslandKind::Weather => GlassGlyph::Weather,
         BarIslandKind::SystemStats => GlassGlyph::None,
         BarIslandKind::QuickSettings => GlassGlyph::Sliders,
+        BarIslandKind::Lang => GlassGlyph::None,
         BarIslandKind::Clock => GlassGlyph::Clock,
         BarIslandKind::MoState => GlassGlyph::MoStateActivity,
     }
@@ -211,7 +212,7 @@ fn glyph_for_media(media: Option<&MediaSessionInfo>) -> GlassGlyph {
 }
 
 fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassScene {
-    let cards = scene
+    let mut cards: Vec<GlassCardView> = scene
         .islands
         .iter()
         .enumerate()
@@ -240,6 +241,8 @@ fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassSc
                 pressed: island.pressed,
                 active: island.active,
                 accent_dot: island.accent_dot,
+                docked: island.docked,
+                divider_left: island.divider_left,
                 chips: island
                     .chips
                     .iter()
@@ -257,11 +260,38 @@ fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassSc
         })
         .collect();
 
+    if let Some((spec, mood)) = scene.companion {
+        let glyph = match mood {
+            velvet_core::models::CompanionMood::Happy => GlassGlyph::CompanionHappy,
+            velvet_core::models::CompanionMood::Thinking => GlassGlyph::CompanionThinking,
+            velvet_core::models::CompanionMood::Alert => GlassGlyph::CompanionAlert,
+            velvet_core::models::CompanionMood::Blink => GlassGlyph::CompanionBlink,
+            velvet_core::models::CompanionMood::Sleepy => GlassGlyph::CompanionSleepy,
+            velvet_core::models::CompanionMood::Calm => GlassGlyph::CompanionCalm,
+        };
+        cards.push(GlassCardView {
+            id: 97,
+            spec,
+            glyph,
+            primary: String::new(),
+            secondary: String::new(),
+            hovered: false,
+            pressed: false,
+            active: false,
+            accent_dot: false,
+            docked: false,
+            divider_left: false,
+            chips: Vec::new(),
+        });
+    }
+
     let panel = scene.panel.as_ref().map(|p| GlassPanelView {
         id: p.kind as u32 + 100,
         spec: p.spec,
         title: p.title.clone(),
         subtitle: p.subtitle.clone(),
+        rtl: p.rtl,
+        header_avatar: p.header_avatar.clone(),
         search_query: p.search_query.clone(),
         sparklines: p
             .sparklines
@@ -345,16 +375,25 @@ fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassSc
                     ButtonIcon::Bluetooth => GlassButtonIcon::Bluetooth,
                     ButtonIcon::Send => GlassButtonIcon::Send,
                     ButtonIcon::Spark => GlassButtonIcon::Spark,
+                    ButtonIcon::Power => GlassButtonIcon::Power,
+                    ButtonIcon::Restart => GlassButtonIcon::Restart,
+                    ButtonIcon::Hibernate => GlassButtonIcon::Hibernate,
                 },
                 active: b.active,
                 hovered: b.hovered,
                 pressed: b.pressed,
             })
             .collect(),
+        scrollbar: p.scrollbar.map(|s| GlassScrollbarView {
+            track: s.track,
+            thumb_ratio: s.thumb_ratio,
+            offset_ratio: s.offset_ratio,
+        }),
     });
 
     GlassScene {
         visible: scene.visible,
+        bar_shell: scene.bar_shell,
         cards,
         panel,
     }
@@ -371,8 +410,8 @@ fn self_check() -> Result<(), String> {
     let monitor = monitors.first().ok_or("no monitor returned by platform")?;
 
     let islands = BarLayoutEngine::compute_islands(&cfg, monitor, &PillState::default());
-    if islands.len() != 9 {
-        return Err(format!("expected 9 bar islands, got {}", islands.len()));
+    if islands.len() != 10 {
+        return Err(format!("expected 10 bar islands, got {}", islands.len()));
     }
 
     let pill_spec = islands[4].1;
@@ -607,6 +646,8 @@ struct ShellRuntime {
     icon_cache: std::collections::HashMap<String, Option<std::sync::Arc<velvet_core::models::IconBitmap>>>,
     app_icon_cache:
         std::collections::HashMap<String, Option<std::sync::Arc<velvet_core::models::IconBitmap>>>,
+    avatar_cache: Option<(String, std::sync::Arc<velvet_core::models::IconBitmap>)>,
+    companion_tick: u32,
     last_explorer_dir: PathBuf,
     last_explorer_entries: Vec<velvet_core::models::FileEntry>,
     last_drives: Vec<velvet_core::models::DriveInfo>,
@@ -645,6 +686,24 @@ impl ShellRuntime {
                 id: "redemption:weather".to_string(),
                 title: "Redemption Weather".to_string(),
                 subtitle: "Built-in · Local cache & Open-Meteo".to_string(),
+                category: SearchCategory::Action,
+            },
+            SearchEntry {
+                id: "redemption:power:shutdown".to_string(),
+                title: "Turn Off PC".to_string(),
+                subtitle: "Power · Shut down Windows (with confirmation)".to_string(),
+                category: SearchCategory::Action,
+            },
+            SearchEntry {
+                id: "redemption:power:restart".to_string(),
+                title: "Restart PC".to_string(),
+                subtitle: "Power · Reboot Windows (with confirmation)".to_string(),
+                category: SearchCategory::Action,
+            },
+            SearchEntry {
+                id: "redemption:power:hibernate".to_string(),
+                title: "Hibernate PC".to_string(),
+                subtitle: "Power · Save RAM & power off (with confirmation)".to_string(),
                 category: SearchCategory::Action,
             },
         ];
@@ -725,6 +784,8 @@ impl ShellRuntime {
             pending_bt_scan_rx: None,
             icon_cache: std::collections::HashMap::new(),
             app_icon_cache: std::collections::HashMap::new(),
+            avatar_cache: None,
+            companion_tick: 0,
             last_explorer_dir: PathBuf::from(velvet_explorer::THIS_PC_PATH),
             last_explorer_entries: Vec::new(),
             last_drives: Vec::new(),
@@ -943,7 +1004,7 @@ impl ShellRuntime {
                 }
                 let mut top_processes = Vec::new();
                 let mut top_alerts = Vec::new();
-                for (proc_sample, protected, insight) in scored.into_iter().take(5) {
+                for (proc_sample, protected, insight) in scored.into_iter().take(40) {
                     top_processes.push((proc_sample, protected));
                     top_alerts.push((insight.alert_tier, insight.badge_tag));
                 }
@@ -987,7 +1048,7 @@ impl ShellRuntime {
         let search_results = if search_open {
             self.search_entries
                 .get()
-                .map(|entries| rank_entries(&controller.search_query, entries, 5))
+                .map(|entries| rank_entries(&controller.search_query, entries, 20))
                 .unwrap_or_default()
         } else {
             Vec::new()
@@ -1044,14 +1105,20 @@ impl ShellRuntime {
         let mut app_icons = Vec::new();
         if active_panel == Some(OpenPanel::AllApps) {
             let q = controller.apps_filter.trim().to_ascii_lowercase();
-            let filtered: Vec<&velvet_core::models::InstalledApp> = self
+            let mut filtered: Vec<&velvet_core::models::InstalledApp> = self
                 .installed_apps
                 .iter()
                 .filter(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
                 .collect();
-            let total_pages = filtered.len().div_ceil(12).max(1);
-            let page = controller.apps_page.min(total_pages - 1);
-            for app in filtered.into_iter().skip(page * 12).take(12) {
+            filtered.sort_by(|a, b| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            let max_scroll = filtered.len().div_ceil(4).saturating_sub(3);
+            let scroll_row = controller.apps_scroll_row.min(max_scroll);
+            for app in filtered.into_iter().skip(scroll_row * 4).take(12) {
                 let icon_opt = self
                     .app_icon_cache
                     .entry(app.launch_target.clone())
@@ -1064,6 +1131,24 @@ impl ShellRuntime {
                 }
             }
         }
+
+        let user_avatar = cfg.profile.avatar_path.as_deref().and_then(|p| {
+            if let Some((cached_path, bmp)) = &self.avatar_cache
+                && cached_path == p
+            {
+                return Some(bmp.clone());
+            }
+            let bmp = std::sync::Arc::new(velvet_platform::load_avatar_bitmap(std::path::Path::new(p))?);
+            self.avatar_cache = Some((p.to_string(), bmp.clone()));
+            Some(bmp)
+        });
+        let user_name = if !cfg.profile.name.trim().is_empty() {
+            cfg.profile.name.trim().to_string()
+        } else {
+            velvet_platform::default_user_name()
+        };
+        let companion_blink = self.companion_tick.is_multiple_of(7);
+        self.companion_tick = self.companion_tick.wrapping_add(1);
 
         BarSnapshot {
             windows,
@@ -1115,6 +1200,10 @@ impl ShellRuntime {
             weather_source_url,
             autostart_enabled: autostart_enabled(),
             taskbar_replaced: explorer_taskbar_hidden(),
+            hibernate_supported: velvet_platform::is_hibernate_supported(),
+            user_name,
+            user_avatar,
+            companion_blink,
             has_open_app,
             foreground_window_id,
             media,
@@ -1162,18 +1251,31 @@ fn route_target(action: &BarAction) -> ModuleId {
         | BarAction::MediaPlayPause
         | BarAction::MediaNext
         | BarAction::MediaPrev
+        | BarAction::ConfirmPowerAction(_)
         | BarAction::OpenSystemSetting(_) => ModuleId::Platform,
         BarAction::TogglePanel(_)
         | BarAction::CycleBarLayout
         | BarAction::ToggleTheme
+        | BarAction::CycleLocale
         | BarAction::ToggleAutoHide
         | BarAction::ToggleMoState
         | BarAction::ToggleMoStateSound
         | BarAction::ExpandFromOrb
         | BarAction::CollapseToOrb
+        | BarAction::RequestPowerAction(_)
+        | BarAction::CancelPowerAction
+        | BarAction::SetShutdownTimer(_)
+        | BarAction::AdjustCustomShutdown(_)
+        | BarAction::StartCustomShutdownTimer
+        | BarAction::CancelShutdownTimer
+        | BarAction::ToggleCompanion
+        | BarAction::PickProfileAvatar
+        | BarAction::ClearProfileAvatar
+        | BarAction::SaveProfileName
         | BarAction::StartFocusTimer(_)
         | BarAction::TogglePauseTimer
         | BarAction::ClearFocusTimer
+        | BarAction::ScrollPanelTo(_)
         | BarAction::DismissPanels
         | BarAction::Noop
         | BarAction::ExitTryMode => ModuleId::Host,
@@ -1284,7 +1386,7 @@ fn run_shell_mode(
                         snapshot.search_results = rt
                             .search_entries
                             .get()
-                            .map(|entries| rank_entries(&controller.search_query, entries, 5))
+                            .map(|entries| rank_entries(&controller.search_query, entries, 20))
                             .unwrap_or_default();
                     } else if controller.active_panel == Some(OpenPanel::AllApps) {
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
@@ -1299,7 +1401,7 @@ fn run_shell_mode(
                         snapshot.search_results = rt
                             .search_entries
                             .get()
-                            .map(|entries| rank_entries(&controller.search_query, entries, 5))
+                            .map(|entries| rank_entries(&controller.search_query, entries, 20))
                             .unwrap_or_default();
                     } else if controller.active_panel == Some(OpenPanel::AllApps) {
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
@@ -1309,12 +1411,33 @@ fn run_shell_mode(
             }
             OverlayEvent::ArrowUp | OverlayEvent::ArrowDown => {
                 let down = matches!(event, OverlayEvent::ArrowDown);
-                changed = controller.on_arrow(down, snapshot.search_results.len());
+                if controller.active_panel == Some(OpenPanel::StartHub) {
+                    changed = controller.on_arrow(down, snapshot.search_results.len());
+                } else if controller.on_scroll(if down { -1 } else { 1 }, &snapshot) {
+                    if controller.active_panel == Some(OpenPanel::AllApps) {
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                    }
+                    changed = true;
+                }
+            }
+            OverlayEvent::MouseWheel(steps) => {
+                if controller.on_scroll(steps, &snapshot) {
+                    if controller.active_panel == Some(OpenPanel::AllApps) {
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                    }
+                    changed = true;
+                }
             }
             OverlayEvent::Enter => {
                 if controller.active_panel == Some(OpenPanel::AiChat) {
                     if !controller.chat_input.trim().is_empty() {
                         pending_action = Some(BarAction::SendAiChat);
+                    }
+                } else if controller.active_panel == Some(OpenPanel::QuickSettings)
+                    && controller.tray_subview == TraySubview::Profile
+                {
+                    if !controller.profile_name_input.trim().is_empty() {
+                        pending_action = Some(BarAction::SaveProfileName);
                     }
                 } else if controller.active_panel == Some(OpenPanel::AllApps) {
                     let q = controller.apps_filter.trim().to_ascii_lowercase();
@@ -1340,6 +1463,15 @@ fn run_shell_mode(
                 }
                 let was_collapsed = controller.is_collapsed_to_orb(&cfg, &snapshot);
                 let timer_changed = controller.on_tick_1s();
+                let shutdown_fired = controller.tick_shutdown_timer();
+                if shutdown_fired {
+                    if velvet_platform::execute_power_action(velvet_core::models::PowerAction::Shutdown)
+                        .is_ok()
+                    {
+                        return Some(OverlayCommand::Quit);
+                    }
+                    rt.status_message = Some("Shutdown timer failed".to_string());
+                }
                 let next_snap = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                 let auto_prop = rt
                     .assistant
@@ -1406,6 +1538,21 @@ fn run_shell_mode(
                             controller.active_panel = Some(OpenPanel::ExplorerPanel);
                         } else if id == "redemption:weather" {
                             controller.active_panel = Some(OpenPanel::WeatherCard);
+                        } else if id == "redemption:power:shutdown" {
+                            let _ = controller.apply_local_action(
+                                &mut cfg,
+                                &BarAction::RequestPowerAction(velvet_core::models::PowerAction::Shutdown),
+                            );
+                        } else if id == "redemption:power:restart" {
+                            let _ = controller.apply_local_action(
+                                &mut cfg,
+                                &BarAction::RequestPowerAction(velvet_core::models::PowerAction::Restart),
+                            );
+                        } else if id == "redemption:power:hibernate" {
+                            let _ = controller.apply_local_action(
+                                &mut cfg,
+                                &BarAction::RequestPowerAction(velvet_core::models::PowerAction::Hibernate),
+                            );
                         } else if let Some(target) = id.strip_prefix("app:") {
                             match velvet_platform::launch_installed_app(target) {
                                 Ok(()) => {
@@ -1446,7 +1593,7 @@ fn run_shell_mode(
                         changed = true;
                     }
                     BarAction::AppsPrevPage => {
-                        controller.apps_page = controller.apps_page.saturating_sub(1);
+                        controller.apps_scroll_row = controller.apps_scroll_row.saturating_sub(3);
                         if cfg.mostate.sound && !cfg.motion.reduced_motion {
                             velvet_platform::play_zing_sound();
                         }
@@ -1460,8 +1607,8 @@ fn run_shell_mode(
                             .iter()
                             .filter(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
                             .count();
-                        let max_page = count.div_ceil(12).saturating_sub(1);
-                        controller.apps_page = (controller.apps_page + 1).min(max_page);
+                        let max_scroll = count.div_ceil(4).saturating_sub(3);
+                        controller.apps_scroll_row = (controller.apps_scroll_row + 3).min(max_scroll);
                         if cfg.mostate.sound && !cfg.motion.reduced_motion {
                             velvet_platform::play_zing_sound();
                         }
@@ -1521,6 +1668,7 @@ fn run_shell_mode(
                     }
                     BarAction::SendAiChat => {
                         let prompt = std::mem::take(&mut controller.chat_input);
+                        controller.chat_scroll = 0;
                         if !prompt.trim().is_empty() {
                             if let Some(direct) = bot::detect_direct_intent(&prompt) {
                                 let result_msg = match direct {
@@ -1583,6 +1731,7 @@ fn run_shell_mode(
                         if let Some(ai) = rt.assistant.get_mut() {
                             ai.clear_chat();
                         }
+                        controller.chat_scroll = 0;
                         rt.status_message = Some("Chat cleared".to_string());
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                         changed = true;
@@ -1651,7 +1800,7 @@ fn run_shell_mode(
                                         let _ = tx.send(found);
                                     });
                             }
-                            TraySubview::Overview => {}
+                            TraySubview::Overview | TraySubview::Power | TraySubview::Profile => {}
                         }
                         changed = controller.apply_local_action(&mut cfg, &BarAction::OpenTraySubview(view));
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
@@ -1705,7 +1854,7 @@ fn run_shell_mode(
                             if let Some(tab) = rt.explorer.get_mut().and_then(|e| e.active_tab_mut()) {
                                 tab.history.navigate(path);
                             }
-                            controller.explorer_page = 0;
+                            controller.explorer_scroll_row = 0;
                         } else {
                             let _ = open_path(&path);
                         }
@@ -1716,7 +1865,7 @@ fn run_shell_mode(
                         if let Some(tab) = rt.explorer.get_mut().and_then(|e| e.active_tab_mut()) {
                             let _ = tab.history.back();
                         }
-                        controller.explorer_page = 0;
+                        controller.explorer_scroll_row = 0;
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, true);
                         changed = true;
                     }
@@ -1724,7 +1873,7 @@ fn run_shell_mode(
                         if let Some(tab) = rt.explorer.get_mut().and_then(|e| e.active_tab_mut()) {
                             let _ = tab.history.up();
                         }
-                        controller.explorer_page = 0;
+                        controller.explorer_scroll_row = 0;
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, true);
                         changed = true;
                     }
@@ -1732,18 +1881,30 @@ fn run_shell_mode(
                         if let Some(tab) = rt.explorer.get_mut().and_then(|e| e.active_tab_mut()) {
                             tab.history.navigate(PathBuf::from(velvet_explorer::THIS_PC_PATH));
                         }
-                        controller.explorer_page = 0;
+                        controller.explorer_scroll_row = 0;
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, true);
                         changed = true;
                     }
                     BarAction::ExplorerPrevPage => {
-                        controller.explorer_page = controller.explorer_page.saturating_sub(1);
+                        controller.explorer_scroll_row = controller.explorer_scroll_row.saturating_sub(3);
                         changed = true;
                     }
                     BarAction::ExplorerNextPage => {
-                        let max_page = snapshot.explorer_entries.len().div_ceil(12).saturating_sub(1);
-                        controller.explorer_page = (controller.explorer_page + 1).min(max_page);
+                        let max_scroll = if snapshot.explorer_path == "::ThisPC" {
+                            snapshot.drives.len().div_ceil(2).saturating_sub(3)
+                        } else {
+                            snapshot.explorer_entries.len().div_ceil(4).saturating_sub(3)
+                        };
+                        controller.explorer_scroll_row = (controller.explorer_scroll_row + 3).min(max_scroll);
                         changed = true;
+                    }
+                    BarAction::ScrollPanelTo(permille) => {
+                        if controller.on_scroll_to(permille, &snapshot) {
+                            if controller.active_panel == Some(OpenPanel::AllApps) {
+                                snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                            }
+                            changed = true;
+                        }
                     }
                     BarAction::RefreshWeatherOnline => {
                         rt.refresh_weather_online(&cfg);
@@ -1785,6 +1946,60 @@ fn run_shell_mode(
                         controller.active_panel = None;
                         changed = true;
                     }
+                    BarAction::ConfirmPowerAction(action) => {
+                        if cfg.mostate.sound && !cfg.motion.reduced_motion {
+                            velvet_platform::play_ping_sound();
+                        }
+                        match velvet_platform::execute_power_action(action) {
+                            Ok(()) => {
+                                if matches!(
+                                    action,
+                                    velvet_core::models::PowerAction::Shutdown
+                                        | velvet_core::models::PowerAction::Restart
+                                ) {
+                                    return Some(OverlayCommand::Quit);
+                                }
+                                controller.pending_power_action = None;
+                                controller.active_panel = None;
+                                rt.status_message = Some("Hibernating…".to_string());
+                            }
+                            Err(err) => {
+                                controller.pending_power_action = None;
+                                rt.status_message = Some(format!("Power: {err}"));
+                            }
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::PickProfileAvatar => {
+                        if let Some(chosen) = velvet_platform::pick_image_file() {
+                            cfg.profile.avatar_path = Some(chosen.display().to_string());
+                            rt.avatar_cache = None;
+                            save_user_config(&cfg);
+                            rt.status_message = Some("Profile picture updated".to_string());
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::ClearProfileAvatar => {
+                        cfg.profile.avatar_path = None;
+                        rt.avatar_cache = None;
+                        save_user_config(&cfg);
+                        rt.status_message = Some("Profile picture cleared".to_string());
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::SaveProfileName => {
+                        let new_name = controller.profile_name_input.trim().to_string();
+                        if !new_name.is_empty() {
+                            cfg.profile.name = new_name.clone();
+                            controller.profile_name_input.clear();
+                            save_user_config(&cfg);
+                            rt.status_message = Some(format!("Profile name: {new_name}"));
+                        }
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
                     other => {
                         let prev_panel = controller.active_panel;
                         let prev_sound = cfg.mostate.sound;
@@ -1793,9 +2008,11 @@ fn run_shell_mode(
                             other,
                             BarAction::CycleBarLayout
                                 | BarAction::ToggleTheme
+                                | BarAction::CycleLocale
                                 | BarAction::ToggleAutoHide
                                 | BarAction::ToggleMoState
                                 | BarAction::ToggleMoStateSound
+                                | BarAction::ToggleCompanion
                         ) {
                             save_user_config(&cfg);
                         }
@@ -2466,8 +2683,32 @@ fn export_previews(out_dir: &std::path::Path, w: u32, h: u32) -> Result<(), Stri
     ctrl8.active_panel = Some(OpenPanel::AllApps);
     render_one("preview-all-apps.bgra", &ctrl8, &cfg, &apps_snap)?;
 
+    let mut power_snap = base_snap.clone();
+    power_snap.hibernate_supported = true;
+    power_snap.user_name = "DARKGHOST".to_string();
+    let mut ctrl9 = BarController::new();
+    ctrl9.active_window_id = Some(1);
+    ctrl9.active_panel = Some(OpenPanel::QuickSettings);
+    ctrl9.tray_subview = TraySubview::Power;
+    ctrl9.custom_shutdown_mins = 30;
+    render_one("preview-power.bgra", &ctrl9, &cfg, &power_snap)?;
+
+    let mut fr_cfg = cfg.clone();
+    fr_cfg.locale = "fr".to_string();
+    let mut ctrl10 = BarController::new();
+    ctrl10.active_window_id = Some(1);
+    ctrl10.active_panel = Some(OpenPanel::QuickSettings);
+    render_one("preview-fr.bgra", &ctrl10, &fr_cfg, &base_snap)?;
+
+    let mut ar_cfg = cfg.clone();
+    ar_cfg.locale = "ar".to_string();
+    let mut ctrl11 = BarController::new();
+    ctrl11.active_window_id = Some(1);
+    ctrl11.active_panel = Some(OpenPanel::QuickSettings);
+    render_one("preview-ar.bgra", &ctrl11, &ar_cfg, &base_snap)?;
+
     println!(
-        "Exported 8 real Direct2D previews ({w}x{h} BGRA) to {}",
+        "Exported 11 real Direct2D previews ({w}x{h} BGRA) to {}",
         out_dir.display()
     );
     Ok(())

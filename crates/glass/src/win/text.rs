@@ -19,10 +19,10 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
-    IDWriteTextFormat,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
+    DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_core::{HSTRING, w};
@@ -61,6 +61,7 @@ pub struct TextEngine {
     pub body_medium: IDWriteTextFormat,
     pub caption: IDWriteTextFormat,
     pub mono: IDWriteTextFormat,
+    rtl: std::cell::Cell<bool>,
 }
 
 impl TextEngine {
@@ -102,7 +103,24 @@ impl TextEngine {
             body_medium: make(&ui, DWRITE_FONT_WEIGHT_MEDIUM, 12.5)?,
             caption: make(&ui, DWRITE_FONT_WEIGHT_REGULAR, 10.5)?,
             mono: make(&mono, DWRITE_FONT_WEIGHT_MEDIUM, 11.5)?,
+            rtl: std::cell::Cell::new(false),
         })
+    }
+
+    pub fn set_rtl(&self, rtl: bool) {
+        self.rtl.set(rtl);
+        let dir = if rtl {
+            DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+        } else {
+            DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+        };
+        unsafe {
+            let _ = self.title.SetReadingDirection(dir);
+            let _ = self.body.SetReadingDirection(dir);
+            let _ = self.body_medium.SetReadingDirection(dir);
+            let _ = self.caption.SetReadingDirection(dir);
+            let _ = self.mono.SetReadingDirection(dir);
+        }
     }
 
     pub fn draw_text(
@@ -121,10 +139,12 @@ impl TextEngine {
             Ok(b) => b,
             Err(_) => return,
         };
-        let dw_align = match align {
-            TextAlign::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-            TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-            TextAlign::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+        // Alignment is always physical (Left/Right on screen) regardless of reading direction.
+        let rtl = self.rtl.get();
+        let dw_align = match (align, rtl) {
+            (TextAlign::Left, false) | (TextAlign::Right, true) => DWRITE_TEXT_ALIGNMENT_LEADING,
+            (TextAlign::Right, false) | (TextAlign::Left, true) => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            (TextAlign::Center, _) => DWRITE_TEXT_ALIGNMENT_CENTER,
         };
         unsafe {
             let _ = format.SetTextAlignment(dw_align);
@@ -698,6 +718,115 @@ fn draw_button_icon(
                 (cx, cy + half * 0.28),
                 (cx + half * 0.92, cy),
                 color,
+            );
+        }
+        GlassButtonIcon::Power => {
+            let pcol = Rgba::new(1.0, 0.38, 0.40, 0.98);
+            let rad = half * 0.78;
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    // Open circular arc leaving a crisp gap at top for the power stem.
+                    sink.BeginFigure(vec2(cx + rad * 0.56, cy - rad * 0.80), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: vec2(cx + rad * 1.18, cy - rad * 0.30),
+                        point2: vec2(cx + rad * 1.06, cy + rad * 0.96),
+                        point3: vec2(cx, cy + rad * 0.98),
+                    });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: vec2(cx - rad * 1.06, cy + rad * 0.96),
+                        point2: vec2(cx - rad * 1.18, cy - rad * 0.30),
+                        point3: vec2(cx - rad * 0.56, cy - rad * 0.80),
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(pcol), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 1.9, None);
+                    }
+                }
+            }
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - 1.05, cy - half * 0.90, 2.1, half * 0.82),
+                1.05,
+                pcol,
+            );
+        }
+        GlassButtonIcon::Restart => {
+            let rcol = Rgba::new(0.36, 0.86, 1.0, 0.98);
+            let rad = half * 0.78;
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    sink.BeginFigure(vec2(cx + rad * 0.86, cy - rad * 0.16), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: vec2(cx + rad * 0.92, cy + rad * 0.94),
+                        point2: vec2(cx - rad * 0.62, cy + rad * 1.16),
+                        point3: vec2(cx - rad * 0.88, cy + rad * 0.12),
+                    });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: vec2(cx - rad * 1.02, cy - rad * 0.78),
+                        point2: vec2(cx - rad * 0.08, cy - rad * 1.18),
+                        point3: vec2(cx + rad * 0.62, cy - rad * 0.66),
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(rcol), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 1.85, None);
+                    }
+                }
+            }
+            fill_triangle(
+                dc,
+                factory,
+                (cx + rad * 0.24, cy - rad * 0.94),
+                (cx + rad * 0.92, cy - rad * 0.88),
+                (cx + rad * 0.78, cy - rad * 0.22),
+                rcol,
+            );
+        }
+        GlassButtonIcon::Hibernate => {
+            let hcol = Rgba::new(0.72, 0.60, 1.0, 0.98);
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    // Sleek crescent moon silhouette.
+                    sink.BeginFigure(vec2(cx + half * 0.16, cy - half * 0.84), D2D1_FIGURE_BEGIN_FILLED);
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: vec2(cx - half * 0.82, cy - half * 0.76),
+                        point2: vec2(cx - half * 0.92, cy + half * 0.78),
+                        point3: vec2(cx + half * 0.28, cy + half * 0.82),
+                    });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: vec2(cx - half * 0.26, cy + half * 0.56),
+                        point2: vec2(cx - half * 0.30, cy - half * 0.42),
+                        point3: vec2(cx + half * 0.16, cy - half * 0.84),
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(hcol), None) }
+                {
+                    unsafe {
+                        dc.FillGeometry(&geo, &br, None);
+                    }
+                }
+            }
+            // Subtle twinkle dot beside the crescent.
+            fill_solid_rect(
+                dc,
+                Rect::new(cx + half * 0.36, cy - half * 0.46, 3.0, 3.0),
+                1.5,
+                Rgba::new(0.92, 0.88, 1.0, 0.95),
             );
         }
     }
@@ -1292,6 +1421,170 @@ fn draw_fire_a_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, c
     }
 }
 
+fn draw_visi_companion(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, rect: Rect, glyph: GlassGlyph) {
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    let (aura, core_top, core_bot, eye_col) = match glyph {
+        GlassGlyph::CompanionHappy => (
+            Rgba::new(1.0, 0.78, 0.28, 0.42),
+            Rgba::new(0.28, 0.20, 0.14, 0.94),
+            Rgba::new(0.14, 0.10, 0.16, 0.96),
+            Rgba::new(1.0, 0.94, 0.72, 0.98),
+        ),
+        GlassGlyph::CompanionThinking => (
+            Rgba::new(0.68, 0.46, 1.0, 0.44),
+            Rgba::new(0.18, 0.14, 0.30, 0.95),
+            Rgba::new(0.08, 0.08, 0.18, 0.96),
+            Rgba::new(0.84, 0.76, 1.0, 0.98),
+        ),
+        GlassGlyph::CompanionAlert => (
+            Rgba::new(1.0, 0.28, 0.34, 0.50),
+            Rgba::new(0.30, 0.10, 0.14, 0.95),
+            Rgba::new(0.14, 0.05, 0.08, 0.96),
+            Rgba::new(1.0, 0.62, 0.64, 0.98),
+        ),
+        GlassGlyph::CompanionSleepy => (
+            Rgba::new(0.42, 0.56, 0.92, 0.30),
+            Rgba::new(0.10, 0.13, 0.22, 0.94),
+            Rgba::new(0.06, 0.08, 0.14, 0.96),
+            Rgba::new(0.72, 0.80, 0.98, 0.85),
+        ),
+        _ => (
+            Rgba::new(0.30, 0.82, 1.0, 0.36),
+            Rgba::new(0.12, 0.20, 0.28, 0.94),
+            Rgba::new(0.07, 0.10, 0.18, 0.96),
+            Rgba::new(0.84, 0.96, 1.0, 0.98),
+        ),
+    };
+    // Outer soft emotional aura ring.
+    fill_solid_rect(dc, Rect::new(cx - 17.5, cy - 17.5, 35.0, 35.0), 17.5, aura);
+    // Rounded companion face shell with hood/visor glow.
+    let head = Rect::new(cx - 14.0, cy - 14.0, 28.0, 28.0);
+    if let Ok(br) = vertical_gradient_brush(dc, head, core_top, core_bot)
+        && let Ok(geo) =
+            build_squircle_geometry(factory, velvet_core::squircle::SquircleSpec::new(head, 12.0, 0.7))
+    {
+        unsafe {
+            dc.FillGeometry(&geo, &br, None);
+        }
+    }
+    stroke_solid_rect(dc, head, 12.0, 1.1, aura.with_alpha(0.85));
+
+    // Expressive glowing eyes + rosy cheek blush dots.
+    fill_solid_rect(
+        dc,
+        Rect::new(cx - 10.0, cy + 1.5, 4.2, 2.4),
+        1.2,
+        Rgba::new(1.0, 0.52, 0.62, 0.40),
+    );
+    fill_solid_rect(
+        dc,
+        Rect::new(cx + 5.8, cy + 1.5, 4.2, 2.4),
+        1.2,
+        Rgba::new(1.0, 0.52, 0.62, 0.40),
+    );
+
+    match glyph {
+        GlassGlyph::CompanionHappy => {
+            // Curved ^ ^ joyful eyes.
+            for ex in [cx - 5.2, cx + 5.2] {
+                if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { geo.Open() }
+                {
+                    unsafe {
+                        sink.BeginFigure(vec2(ex - 2.8, cy - 0.8), D2D1_FIGURE_BEGIN_HOLLOW);
+                        sink.AddLine(vec2(ex, cy - 3.8));
+                        sink.AddLine(vec2(ex + 2.8, cy - 0.8));
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    if unsafe { sink.Close() }.is_ok()
+                        && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(eye_col), None) }
+                    {
+                        unsafe {
+                            dc.DrawGeometry(&geo, &br, 1.75, None);
+                        }
+                    }
+                }
+            }
+            // Bright smile arc.
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    sink.BeginFigure(vec2(cx - 4.2, cy + 4.4), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: vec2(cx - 1.6, cy + 8.0),
+                        point2: vec2(cx + 1.6, cy + 8.0),
+                        point3: vec2(cx + 4.2, cy + 4.4),
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(eye_col), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 1.5, None);
+                    }
+                }
+            }
+        }
+        GlassGlyph::CompanionBlink | GlassGlyph::CompanionSleepy => {
+            fill_solid_rect(dc, Rect::new(cx - 7.8, cy - 2.2, 5.4, 1.8), 0.9, eye_col);
+            fill_solid_rect(dc, Rect::new(cx + 2.4, cy - 2.2, 5.4, 1.8), 0.9, eye_col);
+            fill_solid_rect(
+                dc,
+                Rect::new(cx - 2.2, cy + 5.0, 4.4, 1.6),
+                0.8,
+                eye_col.with_alpha(0.75),
+            );
+        }
+        GlassGlyph::CompanionAlert => {
+            // Wide startled eyes + surprised O mouth.
+            fill_solid_rect(dc, Rect::new(cx - 7.8, cy - 5.2, 5.2, 5.8), 2.6, eye_col);
+            fill_solid_rect(dc, Rect::new(cx + 2.6, cy - 5.2, 5.2, 5.8), 2.6, eye_col);
+            stroke_solid_rect(dc, Rect::new(cx - 2.6, cy + 3.4, 5.2, 4.4), 2.2, 1.3, eye_col);
+        }
+        GlassGlyph::CompanionThinking => {
+            // Looking up slightly with curious offset + thinking dots.
+            fill_solid_rect(dc, Rect::new(cx - 7.2, cy - 5.4, 4.2, 4.6), 2.1, eye_col);
+            fill_solid_rect(dc, Rect::new(cx + 3.2, cy - 5.4, 4.2, 4.6), 2.1, eye_col);
+            for (dx, a) in [(-4.2_f32, 0.55_f32), (0.0, 0.80), (4.2, 1.0)] {
+                fill_solid_rect(
+                    dc,
+                    Rect::new(cx + dx - 1.2, cy + 4.4, 2.4, 2.4),
+                    1.2,
+                    eye_col.with_alpha(a),
+                );
+            }
+        }
+        _ => {
+            // Calm expressive eyes + gentle warm smile.
+            fill_solid_rect(dc, Rect::new(cx - 7.4, cy - 4.4, 4.4, 5.2), 2.2, eye_col);
+            fill_solid_rect(dc, Rect::new(cx + 3.0, cy - 4.4, 4.4, 5.2), 2.2, eye_col);
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    sink.BeginFigure(vec2(cx - 3.6, cy + 4.6), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: vec2(cx - 1.4, cy + 6.8),
+                        point2: vec2(cx + 1.4, cy + 6.8),
+                        point3: vec2(cx + 3.6, cy + 4.6),
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(eye_col), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 1.4, None);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Renders minimal geometric icons using Direct2D vector primitives (no external font glyphs).
 pub fn draw_glyph(
     dc: &ID2D1DeviceContext,
@@ -1446,6 +1739,14 @@ pub fn draw_glyph(
             );
             fill_solid_rect(dc, Rect::new(cx - 0.5, cy - 0.5, 4.0, 1.6), 0.8, palette.accent);
         }
+        GlassGlyph::CompanionCalm
+        | GlassGlyph::CompanionHappy
+        | GlassGlyph::CompanionThinking
+        | GlassGlyph::CompanionAlert
+        | GlassGlyph::CompanionBlink
+        | GlassGlyph::CompanionSleepy => {
+            draw_visi_companion(dc, factory, rect, glyph);
+        }
     }
 }
 
@@ -1473,48 +1774,74 @@ pub fn paint_card_content(
         card_palette.fg_primary = Rgba::new(0.98, 0.99, 1.0, 0.98);
         card_palette.fg_secondary = Rgba::new(0.76, 0.82, 0.93, 0.86);
     }
-    let mut layer = GlassBoxLayer::new(card.spec, card_palette);
-    layer.elevation = if is_mostate {
-        16.0
-    } else if card.hovered || card.active {
-        14.0
-    } else {
-        9.0
-    };
-    if is_mostate {
-        layer.rim_width = 1.15;
-    }
-    paint_squircle_layer(dc, factory, &layer)?;
-
-    // Subtle interactive highlight or active border tint.
-    if card.hovered || card.active || card.pressed {
-        let overlay = if card.pressed {
-            palette.fg_primary.with_alpha(0.14)
-        } else if card.active {
-            palette.accent.with_alpha(0.20)
-        } else {
-            palette.fg_primary.with_alpha(0.08)
-        };
-        if let Ok(geo) = build_squircle_geometry(factory, card.spec)
-            && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(overlay), None) }
-        {
-            unsafe {
-                dc.FillGeometry(&geo, &brush, None);
-            }
-        }
-        if card.active {
-            let rim = card.spec.rect.inset(0.75, 0.75);
-            stroke_solid_rect(
+    let r = card.spec.rect;
+    if card.docked {
+        if card.divider_left {
+            fill_solid_rect(
                 dc,
-                rim,
-                (card.spec.clamped_radius() - 0.75).max(0.0),
-                1.4,
-                palette.accent.with_alpha(0.72),
+                Rect::new(r.x, r.y + 11.0, 1.0, (r.h - 22.0).max(8.0)),
+                0.5,
+                palette.fg_primary.with_alpha(0.11),
             );
         }
+        if card.hovered || card.active || card.pressed {
+            let inset = r.inset(3.0, 4.0);
+            let rad = (card.spec.clamped_radius() - 5.0).clamp(8.0, inset.h * 0.5);
+            let overlay = if card.pressed {
+                palette.fg_primary.with_alpha(0.16)
+            } else if card.active {
+                palette.accent.with_alpha(0.24)
+            } else {
+                palette.fg_primary.with_alpha(0.09)
+            };
+            fill_solid_rect(dc, inset, rad, overlay);
+            if card.active {
+                stroke_solid_rect(dc, inset, rad, 1.1, palette.accent.with_alpha(0.72));
+            }
+        }
+    } else {
+        let mut layer = GlassBoxLayer::new(card.spec, card_palette);
+        layer.elevation = if is_mostate {
+            16.0
+        } else if card.hovered || card.active {
+            14.0
+        } else {
+            9.0
+        };
+        if is_mostate {
+            layer.rim_width = 1.15;
+        }
+        paint_squircle_layer(dc, factory, &layer)?;
+
+        // Subtle interactive highlight or active border tint.
+        if card.hovered || card.active || card.pressed {
+            let overlay = if card.pressed {
+                palette.fg_primary.with_alpha(0.14)
+            } else if card.active {
+                palette.accent.with_alpha(0.20)
+            } else {
+                palette.fg_primary.with_alpha(0.08)
+            };
+            if let Ok(geo) = build_squircle_geometry(factory, card.spec)
+                && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(overlay), None) }
+            {
+                unsafe {
+                    dc.FillGeometry(&geo, &brush, None);
+                }
+            }
+            if card.active {
+                let rim = card.spec.rect.inset(0.75, 0.75);
+                stroke_solid_rect(
+                    dc,
+                    rim,
+                    (card.spec.clamped_radius() - 0.75).max(0.0),
+                    1.4,
+                    palette.accent.with_alpha(0.72),
+                );
+            }
+        }
     }
 
-    let r = card.spec.rect;
     if !card.chips.is_empty() {
         for chip in &card.chips {
             let bg = if chip.hovered {
@@ -1703,21 +2030,37 @@ pub fn paint_panel_content(
     let r = panel.spec.rect;
     let pad = 16.0_f32;
     let header_w = (r.w - pad * 2.0).max(40.0);
+    let mut text_x = r.x + pad;
+    let mut text_w = header_w;
+    let primary_align = if panel.rtl {
+        TextAlign::Right
+    } else {
+        TextAlign::Left
+    };
+    text.set_rtl(panel.rtl);
+    if let Some(bmp) = panel.header_avatar.as_deref() {
+        let av_rect = Rect::new(r.x + pad, r.y + 11.0, 38.0, 38.0);
+        fill_solid_rect(dc, av_rect, 19.0, palette.accent.with_alpha(0.22));
+        stroke_solid_rect(dc, av_rect, 19.0, 1.2, palette.accent.with_alpha(0.75));
+        let _ = draw_icon_bitmap(dc, bmp, av_rect.inset(2.0, 2.0));
+        text_x += 48.0;
+        text_w = (text_w - 48.0).max(40.0);
+    }
     text.draw_text(
         dc,
         &text.title,
         &panel.title,
-        Rect::new(r.x + pad, r.y + 12.0, header_w, 24.0),
+        Rect::new(text_x, r.y + 12.0, text_w, 24.0),
         palette.fg_primary,
-        TextAlign::Left,
+        primary_align,
     );
     text.draw_text(
         dc,
         &text.caption,
         &panel.subtitle,
-        Rect::new(r.x + pad, r.y + 34.0, header_w, 18.0),
+        Rect::new(text_x, r.y + 34.0, text_w, 18.0),
         palette.fg_secondary,
-        TextAlign::Left,
+        primary_align,
     );
 
     // Subtle divider under header.
@@ -1740,6 +2083,8 @@ pub fn paint_panel_content(
                 "Ask Qwen3 anything (Enter to send)…"
             } else if panel.title.contains("All Apps") {
                 "Filter installed apps A–Z (type to search)…"
+            } else if panel.title.contains("Profile") {
+                "Type custom display name (Enter to save)…"
             } else {
                 "Type app name or math (e.g. 12*5)…"
             }
@@ -1948,23 +2293,24 @@ pub fn paint_panel_content(
         } else {
             (rr.w * 0.58 - 12.0).max(20.0)
         };
-        text.draw_text(
-            dc,
-            &text.body,
-            &row.title,
-            Rect::new(rr.x + 10.0, rr.y, title_w, rr.h),
-            title_color,
-            TextAlign::Left,
-        );
-        if !row.badge.is_empty() {
-            text.draw_text(
-                dc,
-                &text.mono,
-                &row.badge,
-                Rect::new(rr.x + rr.w * 0.54, rr.y, (rr.w * 0.46 - 10.0).max(20.0), rr.h),
-                badge_color,
+        let (title_rect, title_align, badge_rect, badge_align) = if panel.rtl {
+            (
+                Rect::new(rr.right() - 10.0 - title_w, rr.y, title_w, rr.h),
                 TextAlign::Right,
-            );
+                Rect::new(rr.x + 10.0, rr.y, (rr.w * 0.46 - 10.0).max(20.0), rr.h),
+                TextAlign::Left,
+            )
+        } else {
+            (
+                Rect::new(rr.x + 10.0, rr.y, title_w, rr.h),
+                TextAlign::Left,
+                Rect::new(rr.x + rr.w * 0.54, rr.y, (rr.w * 0.46 - 10.0).max(20.0), rr.h),
+                TextAlign::Right,
+            )
+        };
+        text.draw_text(dc, &text.body, &row.title, title_rect, title_color, title_align);
+        if !row.badge.is_empty() {
+            text.draw_text(dc, &text.mono, &row.badge, badge_rect, badge_color, badge_align);
         }
     }
 
@@ -2147,7 +2493,7 @@ pub fn paint_panel_content(
                 &btn.label,
                 Rect::new(tx, br.y + 5.0, tw, 19.0),
                 palette.fg_primary,
-                TextAlign::Left,
+                primary_align,
             );
             text.draw_text(
                 dc,
@@ -2155,10 +2501,32 @@ pub fn paint_panel_content(
                 &btn.detail,
                 Rect::new(tx, br.y + 23.0, tw, 15.0),
                 palette.fg_secondary,
-                TextAlign::Left,
+                primary_align,
             );
         }
     }
 
+    // Slim liquid-glass vertical scrollbar indicator when panel content exceeds visible viewport.
+    if let Some(sb) = &panel.scrollbar {
+        let tr = sb.track;
+        let radius = (tr.w * 0.5).max(1.5);
+        fill_solid_rect(dc, tr, radius, palette.fg_primary.with_alpha(0.11));
+        stroke_solid_rect(dc, tr, radius, 0.6, palette.rim_top.with_alpha(0.18));
+        let thumb_h = (tr.h * sb.thumb_ratio.clamp(0.12, 1.0)).max(20.0).min(tr.h);
+        let thumb_y = tr.y + (tr.h - thumb_h).max(0.0) * sb.offset_ratio.clamp(0.0, 1.0);
+        let thumb = Rect::new(tr.x, thumb_y, tr.w, thumb_h);
+        fill_solid_rect(dc, thumb, radius, palette.accent.with_alpha(0.84));
+        if thumb.w >= 3.0 && thumb.h >= 10.0 {
+            let hl = Rect::new(
+                thumb.x + 1.0,
+                thumb.y + 2.0,
+                (thumb.w - 2.0).max(1.0),
+                (thumb.h - 4.0).max(2.0),
+            );
+            fill_solid_rect(dc, hl, (radius - 0.8).max(0.8), Rgba::new(1.0, 1.0, 1.0, 0.35));
+        }
+    }
+
+    text.set_rtl(false);
     Ok(())
 }

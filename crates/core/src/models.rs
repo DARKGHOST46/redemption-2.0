@@ -44,6 +44,7 @@ pub enum BarIslandKind {
     Weather,
     SystemStats,
     QuickSettings,
+    Lang,
     Clock,
     MoState,
 }
@@ -167,4 +168,24 @@ pub enum FileOpKind {
     Rename,
     Trash,
     DeletePermanent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerAction {
+    Shutdown,
+    Restart,
+    Hibernate,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanionMood {
+    #[default]
+    Calm,
+    Happy,
+    Thinking,
+    Alert,
+    Blink,
+    Sleepy,
 }

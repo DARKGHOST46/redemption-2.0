@@ -24,7 +24,7 @@
   <img alt="License" src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-blue" />
 </p>
 
-> **BETA Notice:** Redemption 2.0 is actively evolving. Core liquid-glass shell, icon-only running software dock, futuristic vector icon controls, deterministic Rust watcher, persistent alert journal, MoState™ Dynamic Island, live connected/detected Wi-Fi &amp; Bluetooth flyouts, and offline Qwen3-1.7B Live Chat (with direct file/Steam/picture open, text read/write &amp; Word `.docx` support) work today; live DXGI/PDH GPU, disk, and network collectors plus deeper workflow polish are in progress.
+> **BETA Notice:** Redemption 2.0 is actively evolving. Core liquid-glass shell with a **single continuous dock bar**, **French & Arabic (RTL)** localization with a mini `EN`/`FR`/`AR` switcher, icon-only running software dock, futuristic vector icon controls, deterministic Rust watcher, persistent alert journal, MoState™ Dynamic Island, live connected/detected Wi-Fi &amp; Bluetooth flyouts, native vertical scrolling across every scrollable panel, Turn Off / Restart / Hibernate power controls with a custom shutdown timer, customizable user profile, optional toggleable Visi side companion, and offline Qwen3-1.7B Live Chat (with direct file/Steam/picture open, text read/write &amp; Word `.docx` support) work today; live DXGI/PDH GPU, disk, and network collectors plus deeper workflow polish are in progress.
 
 ---
 
@@ -44,8 +44,23 @@
 All previews below are exported directly from Redemption 2.0's real Direct2D/DirectWrite GPU renderer (`Redemption.exe --export-previews`).
 
 <p align="center">
-  <img src="docs/assets/preview-all-apps.png" width="94%" alt="All Apps A-Z drawer with Fire-with-A button and Zing SFX" /><br />
-  <sub><strong>Fire-with-A Mini Squircle + All Apps (A–Z)</strong> — universal Windows app launcher combining <code>FOLDERID_AppsFolder</code> (built-in Windows &amp; Microsoft Store/MSIX apps), Start Menu shortcuts, and Registry <code>App Paths</code> — sorted strictly A–Z with live filtering, real native/Store icons, pagination, and a pure-Rust synthesized <strong>Zing SFX</strong>.</sub>
+  <img src="docs/assets/preview-fr.png" width="94%" alt="Continuous liquid-glass dock bar with French UI and the mini FR language button" /><br />
+  <sub><strong>Continuous Dock Bar + French (FR)</strong> — the bar is now <strong>one unified liquid-glass capsule</strong> with flush segments and hairline dividers instead of separate islands. The mini <code>EN</code>/<code>FR</code>/<code>AR</code> button cycles the whole UI language instantly (persisted in <code>config.toml</code>).</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/preview-ar.png" width="94%" alt="Arabic right-to-left UI with the mini AR language button" /><br />
+  <sub><strong>Arabic (AR) with true Right-to-Left layout</strong> — DirectWrite <code>RIGHT_TO_LEFT</code> reading direction, mirrored row titles/badges and right-aligned headers, with full Arabic bundles for the bar, Start Hub, Task Manager, Explorer, Power, Profile, Wi-Fi/Bluetooth &amp; Qwen3 chat (English fallback for any untranslated key).</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/preview-all-apps.png" width="94%" alt="All Apps A-Z drawer with Fire-with-A button, scrollbar, and Zing SFX" /><br />
+  <sub><strong>Fire-with-A Mini Squircle + All Apps (A–Z) + Vertical Scrollbar</strong> — universal Windows app launcher combining <code>FOLDERID_AppsFolder</code> (built-in Windows &amp; Microsoft Store/MSIX apps), Start Menu shortcuts, and Registry <code>App Paths</code> — sorted strictly A–Z with live filtering, real native/Store icons, mouse wheel/touchpad/clickable liquid-glass scrollbar navigation, and a pure-Rust synthesized <strong>Zing SFX</strong>.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/preview-power.png" width="94%" alt="Power Options panel with Turn Off, Restart, Hibernate, Custom Shutdown Timer, and optional Visi side companion" /><br />
+  <sub><strong>Power Options, Custom Shutdown Timer &amp; Optional Visi Companion</strong> — native Win32 <strong>Turn Off</strong>, <strong>Restart</strong>, and <strong>Hibernate</strong> controls (1-click confirmation guard + automatic taskbar restore), quick <code>15m/30m</code> &amp; customizable <code>5m–720m</code> shutdown timer, customizable user profile (picture + name), and the toggleable floating <strong>Visi</strong> emotional side companion reacting live to AI/watcher/media state.</sub>
 </p>
 
 <p align="center">
@@ -91,7 +106,7 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
 
 ## Key Features
 
-- **8-Stage Physically Inspired Thick Glass:** Dual-layer SDF shadow, underside thickness bevel lip, 3-stop tint over Windows 11 `HostBackdrop + GaussianBlur(24) + Saturation`, internal ambient occlusion, caustic top sheen, chromatic edge dispersion glint, anti-banding micro-grain, and machined triple-rim specular bevel. Renders offscreen in **~9.4 ms** on hardware DirectComposition.
+- **8-Stage Physically Inspired Thick Glass:** Dual-layer SDF shadow, underside thickness bevel lip, 3-stop tint over Windows 11 `HostBackdrop + GaussianBlur(24) + Saturation`, internal ambient occlusion, caustic top sheen, chromatic edge dispersion glint, anti-banding micro-grain, and machined triple-rim specular bevel. Renders offscreen in **~9.9 ms** on hardware DirectComposition.
 - **Icon-Only Apps Dock & Futuristic Icon Controls:** Displays up to 8 open applications as compact `34 × 34` icon-only squircle tiles (extracting live native Windows icons with crisp Direct2D vector fallbacks for Chrome, VS Code, Terminal, Steam, Edge, Spotify, and Explorer) and replaces wordy media/navigation labels with luminous vector icons (`Prev`, `Pause/Play`, `Next`, `Sound`, `Back`, `Up`, `Close`, `Drives`, `Wi-Fi`, `Bluetooth`, `Send`, `Spark`).
 - **MoState™ Top-Center Dynamic Island (Toggleable Option + Whoosh SFX):** Adaptive obsidian liquid-glass capsule featuring the mini **Fire-with-X** logo and live accent bar. Tracks **YouTube** (including Chrome/Edge/Brave/Firefox tabs), **Spotify**, and system media via WinRT `GlobalSystemMediaTransportControls` with icon-only inline playback controls, focus timers, Qwen3 AI status, and watcher alerts. **Smart visibility:** hides automatically when an app window is open and reappears on the Desktop or whenever media plays in the background. Includes a pure-Rust synthesized in-memory **Whoosh SFX** (~220 ms PCM WAV via `PlaySoundW`, zero external audio files) and persistent **MoState™ Island** + **Whoosh SFX** toggles in Quick Settings (`[mostate]` in `config.toml`).
 - **Fire-with-A Mini Squircle & All Apps (A–Z) + Zing SFX:** Dedicated `48 × 48` glowing flame-with-**A** button beside Start &amp; Qwen3 opens a universal, strictly alphabetical **All Apps (A–Z)** drawer merging `FOLDERID_AppsFolder` (Windows &amp; Microsoft Store/MSIX apps), Start Menu `.lnk` shortcuts, and Registry `App Paths` (**264 installed apps** detected on the reference PC) — with lazy native/Store icon extraction (`IShellItemImageFactory`), live type-to-filter search, pagination, and a pure-Rust synthesized crystalline **Zing SFX** (~165 ms PCM WAV via `PlaySoundW`).
@@ -102,7 +117,12 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
 - **Windows Explorer-Style `::ThisPC`:** Front view starts at live drives (`C:`, `D:`, `E:`, removable drives) with capacity bars, quick folders, and a paginated 4×3 visual tile grid backed by `IFileOperation`.
 - **System Intelligence Center:** Impact scoring (`0..=100`), CPU/RAM spike explanations, sustained memory-leak watch (`≥ 4` strictly climbing samples, `+24 MiB`), HKCU Startup App analyzer with backed-up safe disable, risk tiers (`Safe` / `Caution` / `Protected`), and one-click **Smart Optimize** (`%LOCALAPPDATA%\Temp` stale files > 24h, never auto-kills critical services).
 - **Local-First Weather & Keyboard-First Search:** Offline cached weather (`weather.json`) with opt-in TLS `WinHTTP` refresh to Open-Meteo, plus fuzzy Start Menu launcher with built-in inline calculator and direct **Redemption Qwen3 AI** command.
-- **Portable & Defender-Safe:** Runs directly with zero installer (`Redemption-2.0.exe`, **2.02 MiB** stripped, zero packers/UPX), optional **Run with Windows** checkmark (`HKCU\...\Run\RedemptionShell`), and panic/drop-safe automatic native taskbar restoration (`--restore`).
+- **Continuous Dock Bar (default):** The bar is a single unified liquid-glass capsule (`BarLayout::Continuous`) — flush segments, hairline dividers, one shared glass surface with inset hover/active highlights. Quick Settings → `Layout` still cycles `Continuous` → `Floating` → `Full Width` → `Left Aligned`.
+- **English / Français / العربية (RTL):** Mini `EN`/`FR`/`AR` button on the bar and a `Language` toggle in Quick Settings. Arabic switches DirectWrite to right-to-left reading direction with mirrored alignment. Bundles live in `crates/core/src/i18n.rs` (`Translator`, `cycle_locale`, English fallback).
+- **Smooth Vertical Scrolling Everywhere:** Mouse wheel + Precision Touchpad delta accumulation, `PageUp`/`PageDown`/`ArrowUp`/`ArrowDown`, and a slim clickable right-edge liquid-glass scrollbar across **File Explorer** (folder tiles &amp; `::ThisPC` drives), **All Apps (A–Z)**, **Qwen3 Live Chat** history, **System Intelligence Center** (up to 40 ranked processes + startup items), **Quick Settings** (running windows, Wi-Fi &amp; Bluetooth flyouts), and **Start Hub** search results.
+- **Power Controls &amp; Custom Shutdown Timer:** Dedicated **Turn Off**, **Restart**, and **Hibernate** actions in **Start Hub**, **Quick Settings → Power Options**, and Start Search — using native Win32 `ExitWindowsEx` + `SetSuspendState` + `AdjustTokenPrivileges(SeShutdownPrivilege)` (zero `shutdown.exe`/shell spawns), 1-click anti-misclick confirmation, automatic taskbar restoration, and a live ticking `15m`/`30m`/custom (`5m–720m`) shutdown timer.
+- **Customizable User Profile &amp; Optional Visi Companion:** Set your own display name and avatar image (`IFileOpenDialog` PNG/JPG/WebP picker rendered as a crisp circular header portrait on **Start Hub** &amp; **Quick Settings → Profile**, stored in `config.toml`). Toggle the floating `44 × 44` right-edge **Visi** emotional side companion (`Calm`, `Happy`, `Thinking`, `Alert`, `Blink`, `Sleepy`) on or off anytime; clicking Visi opens Qwen3 Live Chat.
+- **Portable & Defender-Safe:** Runs directly with zero installer (`Redemption-2.0.exe`, **2.15 MiB** stripped, zero packers/UPX), optional **Run with Windows** checkmark (`HKCU\...\Run\RedemptionShell`), and panic/drop-safe automatic native taskbar restoration (`--restore`).
 
 ---
 

@@ -74,6 +74,7 @@ mod tests {
         let palette = GlassPalette::default();
         let scene = GlassScene {
             visible: true,
+            bar_shell: None,
             cards: vec![
                 GlassCardView {
                     id: 1,
@@ -85,6 +86,8 @@ mod tests {
                     pressed: false,
                     active: false,
                     accent_dot: false,
+                    docked: false,
+                    divider_left: false,
                     chips: vec![GlassChipView {
                         rect: Rect::new(34.0, 267.0, 34.0, 34.0),
                         radius: 11.0,
@@ -105,6 +108,8 @@ mod tests {
                     pressed: false,
                     active: true,
                     accent_dot: true,
+                    docked: false,
+                    divider_left: false,
                     chips: Vec::new(),
                 },
             ],
@@ -113,6 +118,8 @@ mod tests {
                 spec: SquircleSpec::new(Rect::new(24.0, 24.0, 352.0, 220.0), 24.0, 0.7),
                 title: "Central Pill".to_string(),
                 subtitle: "Focus 25:00".to_string(),
+                rtl: false,
+                header_avatar: None,
                 search_query: None,
                 sparklines: Vec::new(),
                 stats: vec![GlassStatBarView {
@@ -131,6 +138,7 @@ mod tests {
                     hovered: false,
                     pressed: false,
                 }],
+                scrollbar: None,
             }),
         };
 
@@ -151,6 +159,7 @@ mod tests {
         let palette = GlassPalette::default();
         let scene = GlassScene {
             visible: true,
+            bar_shell: None,
             cards: vec![GlassCardView {
                 id: 1,
                 spec: SquircleSpec::new(Rect::new(20.0, 20.0, 46.0, 46.0), 20.0, 0.72),
@@ -161,6 +170,8 @@ mod tests {
                 pressed: false,
                 active: false,
                 accent_dot: false,
+                docked: false,
+                divider_left: false,
                 chips: Vec::new(),
             }],
             panel: None,
@@ -201,12 +212,15 @@ mod tests {
         let palette = GlassPalette::default();
         let scene = GlassScene {
             visible: true,
+            bar_shell: None,
             cards: Vec::new(),
             panel: Some(GlassPanelView {
                 id: 2,
                 spec: SquircleSpec::new(Rect::new(20.0, 20.0, 620.0, 320.0), 24.0, 0.72),
                 title: "This PC".to_string(),
                 subtitle: "1 drive".to_string(),
+                rtl: false,
+                header_avatar: None,
                 search_query: None,
                 sparklines: Vec::new(),
                 stats: Vec::new(),
@@ -247,6 +261,7 @@ mod tests {
                     },
                 ],
                 buttons: Vec::new(),
+                scrollbar: None,
             }),
         };
         let bgra = device
@@ -265,6 +280,7 @@ mod tests {
         let palette = GlassPalette::default();
         let scene = GlassScene {
             visible: true,
+            bar_shell: None,
             cards: vec![GlassCardView {
                 id: 3,
                 spec: SquircleSpec::new(Rect::new(20.0, 20.0, 48.0, 48.0), 20.0, 0.72),
@@ -275,6 +291,8 @@ mod tests {
                 pressed: false,
                 active: false,
                 accent_dot: false,
+                docked: false,
+                divider_left: false,
                 chips: Vec::new(),
             }],
             panel: None,

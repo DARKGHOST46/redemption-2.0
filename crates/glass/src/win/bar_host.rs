@@ -41,7 +41,8 @@ use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_TOPMOST, IDC_ARROW,
@@ -49,9 +50,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetForegroundWindow,
     SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW,
     WM_CHAR, WM_DESTROY, WM_ENDSESSION, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows_core::{BOOL, HSTRING, Interface, w};
 use windows_numerics::{Matrix3x2, Vector2, Vector3};
@@ -65,6 +66,7 @@ thread_local! {
     static EVENT_QUEUE: RefCell<Vec<OverlayEvent>> = const { RefCell::new(Vec::new()) };
     static TRACK_SCALE: RefCell<f32> = const { RefCell::new(1.0) };
     static TRACKING_MOUSE: RefCell<bool> = const { RefCell::new(false) };
+    static WHEEL_ACCUM: Cell<i32> = const { Cell::new(0) };
     static HOVERING_INTERACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -167,8 +169,27 @@ unsafe extern "system" fn input_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             }
             WM_MOUSELEAVE_CODE => {
                 TRACKING_MOUSE.with_borrow_mut(|b| *b = false);
+                WHEEL_ACCUM.with(|c| c.set(0));
                 HOVERING_INTERACTIVE.with(|h| h.set(false));
                 push_event(OverlayEvent::PointerLeave);
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                let delta = i32::from(((wparam.0 >> 16) as u16) as i16);
+                WHEEL_ACCUM.with(|cell| {
+                    let mut acc = cell.get();
+                    if acc != 0 && acc.signum() != delta.signum() {
+                        acc = 0;
+                    }
+                    acc = acc.saturating_add(delta);
+                    let steps = acc / 120;
+                    if steps != 0 {
+                        cell.set(acc % 120);
+                        push_event(OverlayEvent::MouseWheel(steps));
+                    } else {
+                        cell.set(acc);
+                    }
+                });
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
@@ -198,6 +219,8 @@ unsafe extern "system" fn input_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     x if x == VK_RETURN.0 => push_event(OverlayEvent::Enter),
                     x if x == VK_UP.0 => push_event(OverlayEvent::ArrowUp),
                     x if x == VK_DOWN.0 => push_event(OverlayEvent::ArrowDown),
+                    x if x == VK_PRIOR.0 => push_event(OverlayEvent::MouseWheel(3)),
+                    x if x == VK_NEXT.0 => push_event(OverlayEvent::MouseWheel(-3)),
                     _ => {}
                 }
                 LRESULT(0)
@@ -269,7 +292,7 @@ fn repaint_surface_in_place(
 struct InteractiveVisual {
     id: u32,
     container: ContainerVisual,
-    backdrop: SpriteVisual,
+    backdrop: Option<SpriteVisual>,
     chrome: SpriteVisual,
     surface: CompositionDrawingSurface,
     surf_px: (i32, i32),
@@ -457,6 +480,14 @@ impl HostState {
                 tile.spec.clamped_smoothing(),
             );
         }
+        if let Some(sb) = &mut copy.scrollbar {
+            sb.track = Rect::new(
+                sb.track.x - panel.spec.rect.x + SHADOW_PAD,
+                sb.track.y - panel.spec.rect.y + SHADOW_PAD,
+                sb.track.w,
+                sb.track.h,
+            );
+        }
         copy
     }
 
@@ -511,10 +542,30 @@ impl HostState {
             .map_err(|e| GlassError::BackendUnavailable(format!("Children: {e}")))?;
         let scale = self.monitor.scale_factor.max(0.5);
 
-        let card_ids_match = self.cards.len() == scene.cards.len()
-            && self.cards.iter().zip(&scene.cards).all(|(v, c)| v.id == c.id);
+        let mut effective_cards: Vec<GlassCardView> =
+            Vec::with_capacity(scene.cards.len() + usize::from(scene.bar_shell.is_some()));
+        if let Some(shell_spec) = scene.bar_shell {
+            effective_cards.push(GlassCardView {
+                id: 96,
+                spec: shell_spec,
+                glyph: crate::scene::GlassGlyph::None,
+                primary: String::new(),
+                secondary: String::new(),
+                hovered: false,
+                pressed: false,
+                active: false,
+                accent_dot: false,
+                docked: false,
+                divider_left: false,
+                chips: Vec::new(),
+            });
+        }
+        effective_cards.extend(scene.cards.iter().cloned());
+
+        let card_ids_match = self.cards.len() == effective_cards.len()
+            && self.cards.iter().zip(&effective_cards).all(|(v, c)| v.id == c.id);
         let prev_was_orb = self.cards.iter().any(|c| c.id == 99);
-        let now_has_orb = scene.cards.iter().any(|c| c.id == 99);
+        let now_has_orb = effective_cards.iter().any(|c| c.id == 99);
         let mut pending_ping: Option<(SquircleSpec, Rgba)> = None;
 
         if !card_ids_match {
@@ -522,7 +573,7 @@ impl HostState {
             let _ = children.RemoveAll();
             self.cards.clear();
             self.panel = None;
-            for (idx, card) in scene.cards.iter().enumerate() {
+            for (idx, card) in effective_cards.iter().enumerate() {
                 let vis = self.build_card_visual(card, animate_in.then_some(idx))?;
                 children
                     .InsertAtTop(&vis.container)
@@ -534,21 +585,26 @@ impl HostState {
                 let _ = children.InsertAtTop(ping_vis);
             }
             if animate_in && prev_was_orb != now_has_orb {
-                let ping_target = scene.cards.iter().find(|c| c.id == 99 || c.id == 98 || c.id == 1);
+                let ping_target = effective_cards
+                    .iter()
+                    .find(|c| c.id == 99 || c.id == 98 || c.id == 96 || c.id == 1);
                 if let Some(target) = ping_target {
                     pending_ping = Some((target.spec, Rgba::new(1.0, 0.52, 0.16, 1.0)));
                 }
             }
         } else {
             // Update every persistent island visual in-place so nothing flashes on ticks or hovers.
-            for (idx, card) in scene.cards.iter().enumerate() {
+            for (idx, card) in effective_cards.iter().enumerate() {
                 let geometry_changed = self.cards[idx].last_spec != card.spec;
                 let content_changed = self.cards[idx].last_card != *card || palette_changed;
                 let hover_changed = self.cards[idx].hovered != card.hovered;
                 let press_changed = self.cards[idx].pressed != card.pressed;
 
-                if palette_changed && let Some(brush) = &self.backdrop_brush {
-                    let _ = self.cards[idx].backdrop.SetBrush(brush);
+                if palette_changed
+                    && let Some(brush) = &self.backdrop_brush
+                    && let Some(bd) = &self.cards[idx].backdrop
+                {
+                    let _ = bd.SetBrush(brush);
                 }
 
                 if geometry_changed {
@@ -587,19 +643,23 @@ impl HostState {
                         Y: local.h * 0.5,
                         Z: 0.0,
                     });
-                    let _ = self.cards[idx].backdrop.SetSize(Vector2 {
-                        X: local.w,
-                        Y: local.h,
-                    });
-                    let clip_spec = SquircleSpec::new(
-                        Rect::new(0.0, 0.0, local.w, local.h),
-                        card.spec.clamped_radius(),
-                        card.spec.clamped_smoothing(),
-                    );
-                    if let Ok(clip) =
-                        create_composition_squircle_clip(&self.compositor, self.device.factory(), clip_spec)
-                    {
-                        let _ = self.cards[idx].backdrop.SetClip(&clip);
+                    if let Some(bd) = &self.cards[idx].backdrop {
+                        let _ = bd.SetSize(Vector2 {
+                            X: local.w,
+                            Y: local.h,
+                        });
+                        let clip_spec = SquircleSpec::new(
+                            Rect::new(0.0, 0.0, local.w, local.h),
+                            card.spec.clamped_radius(),
+                            card.spec.clamped_smoothing(),
+                        );
+                        if let Ok(clip) = create_composition_squircle_clip(
+                            &self.compositor,
+                            self.device.factory(),
+                            clip_spec,
+                        ) {
+                            let _ = bd.SetClip(&clip);
+                        }
                     }
                     let _ = self.cards[idx].chrome.SetSize(Vector2 {
                         X: local.w + SHADOW_PAD * 2.0,
@@ -803,7 +863,11 @@ impl HostState {
             card.spec.clamped_radius(),
             card.spec.clamped_smoothing(),
         );
-        let backdrop = self.attach_backdrop(&container, local, clip_spec)?;
+        let backdrop = if card.docked {
+            None
+        } else {
+            Some(self.attach_backdrop(&container, local, clip_spec)?)
+        };
 
         let target_px = surface_px(local, scale);
         let local_card = self.local_card_copy(card);
@@ -829,6 +893,7 @@ impl HostState {
             .map_err(|e| GlassError::BackendUnavailable(format!("InsertAtTop(chrome): {e}")))?;
 
         if let Some(idx) = stagger_idx
+            && !card.docked
             && let Some(spring) = self.motion.squircle_expand()
             && let Ok(anim) = self.compositor.CreateSpringScalarAnimation()
         {
@@ -1155,7 +1220,11 @@ impl HostState {
 
     fn animate_hover(&self, container: &ContainerVisual, card: &GlassCardView) {
         let local = self.local_rect(card.spec.rect);
-        let target_y = if card.hovered { local.y - 2.5 } else { local.y };
+        let target_y = if card.hovered && !card.docked {
+            local.y - 2.5
+        } else {
+            local.y
+        };
         if let Some(spring) = self.motion.squircle_hover()
             && let Ok(anim) = self.compositor.CreateSpringScalarAnimation()
         {
@@ -1197,7 +1266,11 @@ impl HostState {
 
     fn update_input_region(&self, scene: &GlassScene) {
         let scale = self.monitor.scale_factor.max(0.5);
-        let mut rects: Vec<SquircleSpec> = scene.cards.iter().map(|c| c.spec).collect();
+        let mut rects: Vec<SquircleSpec> = Vec::with_capacity(scene.cards.len() + 2);
+        if let Some(shell) = scene.bar_shell {
+            rects.push(shell);
+        }
+        rects.extend(scene.cards.iter().map(|c| c.spec));
         if let Some(panel) = &scene.panel {
             rects.push(panel.spec);
         }
@@ -1354,6 +1427,7 @@ pub fn run_interactive_overlay(
     }
     TRACK_SCALE.with_borrow_mut(|s| *s = monitor.scale_factor.max(0.5));
     TRACKING_MOUSE.with_borrow_mut(|b| *b = false);
+    WHEEL_ACCUM.with(|c| c.set(0));
     let _ = drain_events();
 
     let desk_interop: ICompositorDesktopInterop = compositor

@@ -6,8 +6,8 @@ use crate::{BarLayoutEngine, PillState};
 use velvet_core::color::ThemeMode;
 use velvet_core::config::{BarLayout, Config, Edge};
 use velvet_core::models::{
-    BarIslandKind, DriveInfo, DriveKind, FileEntry, InstalledApp, MediaSessionInfo, MediaSourceKind,
-    MonitorInfo, ProcessSample, SearchItem, SystemSnapshot, WindowSummary,
+    BarIslandKind, CompanionMood, DriveInfo, DriveKind, FileEntry, InstalledApp, MediaSessionInfo,
+    MediaSourceKind, MonitorInfo, PowerAction, ProcessSample, SearchItem, SystemSnapshot, WindowSummary,
 };
 use velvet_core::squircle::{Point, Rect, SquircleSpec};
 
@@ -31,6 +31,8 @@ pub enum TraySubview {
     Overview,
     Wifi,
     Bluetooth,
+    Power,
+    Profile,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +70,7 @@ pub enum BarAction {
     OpenWeatherBrowser,
     CycleBarLayout,
     ToggleTheme,
+    CycleLocale,
     ToggleAutostart,
     ToggleReplaceTaskbar,
     ToggleAutoHide,
@@ -79,9 +82,21 @@ pub enum BarAction {
     ExpandFromOrb,
     CollapseToOrb,
     OpenSystemSetting(String),
+    RequestPowerAction(PowerAction),
+    ConfirmPowerAction(PowerAction),
+    CancelPowerAction,
+    SetShutdownTimer(u32),
+    AdjustCustomShutdown(i32),
+    StartCustomShutdownTimer,
+    CancelShutdownTimer,
+    ToggleCompanion,
+    PickProfileAvatar,
+    ClearProfileAvatar,
+    SaveProfileName,
     StartFocusTimer(u32),
     TogglePauseTimer,
     ClearFocusTimer,
+    ScrollPanelTo(u16),
     DismissPanels,
     ExitTryMode,
 }
@@ -106,6 +121,9 @@ pub enum ButtonIcon {
     Bluetooth,
     Send,
     Spark,
+    Power,
+    Restart,
+    Hibernate,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -143,6 +161,10 @@ pub struct BarSnapshot {
     pub weather_source_url: Option<String>,
     pub autostart_enabled: bool,
     pub taskbar_replaced: bool,
+    pub hibernate_supported: bool,
+    pub user_name: String,
+    pub user_avatar: Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
+    pub companion_blink: bool,
     pub has_open_app: bool,
     pub foreground_window_id: Option<u64>,
     pub media: Option<MediaSessionInfo>,
@@ -175,6 +197,8 @@ pub struct IslandCard {
     pub pressed: bool,
     pub active: bool,
     pub accent_dot: bool,
+    pub docked: bool,
+    pub divider_left: bool,
     pub chips: Vec<BarChip>,
     pub action: BarAction,
 }
@@ -245,25 +269,38 @@ pub struct PanelTile {
     pub action: BarAction,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelScrollbar {
+    pub track: Rect,
+    pub thumb_ratio: f32,
+    pub offset_ratio: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FloatingPanel {
     pub kind: OpenPanel,
     pub spec: SquircleSpec,
     pub title: String,
     pub subtitle: String,
+    pub rtl: bool,
+    pub header_avatar: Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
     pub search_query: Option<String>,
     pub sparklines: Vec<PanelSparkline>,
     pub stats: Vec<PanelStatRow>,
     pub rows: Vec<PanelListRow>,
     pub tiles: Vec<PanelTile>,
     pub buttons: Vec<PanelButton>,
+    pub scrollbar: Option<PanelScrollbar>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BarScene {
     pub visible: bool,
+    pub bar_shell: Option<SquircleSpec>,
     pub islands: Vec<IslandCard>,
     pub panel: Option<FloatingPanel>,
+    /// Optional floating toggleable Visi emotional companion card on the right edge.
+    pub companion: Option<(SquircleSpec, CompanionMood)>,
 }
 
 impl BarScene {
@@ -287,6 +324,11 @@ impl BarScene {
                     return Some((None, row.action.clone(), None));
                 }
             }
+            if let Some(sb) = &panel.scrollbar
+                && let Some(permille) = scrollbar_hit_permille(sb, pt)
+            {
+                return Some((None, BarAction::ScrollPanelTo(permille), None));
+            }
             if panel.spec.contains(pt) {
                 return Some((None, BarAction::TogglePanel(panel.kind), None));
             }
@@ -304,6 +346,11 @@ impl BarScene {
             if island.spec.contains(pt) {
                 return Some((Some(island.kind), island.action.clone(), None));
             }
+        }
+        if let Some((spec, _)) = &self.companion
+            && spec.contains(pt)
+        {
+            return Some((None, BarAction::TogglePanel(OpenPanel::AiChat), None));
         }
         None
     }
@@ -325,6 +372,11 @@ impl BarScene {
                     return Some((None, row.action.clone()));
                 }
             }
+            if let Some(sb) = &panel.scrollbar
+                && let Some(permille) = scrollbar_hit_permille(sb, pt)
+            {
+                return Some((None, BarAction::ScrollPanelTo(permille)));
+            }
             if panel.spec.contains(pt) {
                 return None;
             }
@@ -339,6 +391,11 @@ impl BarScene {
                 return Some((Some(island.kind), island.action.clone()));
             }
         }
+        if let Some((spec, _)) = &self.companion
+            && spec.contains(pt)
+        {
+            return Some((None, BarAction::TogglePanel(OpenPanel::AiChat)));
+        }
         None
     }
 }
@@ -351,16 +408,24 @@ pub struct BarController {
     pub active_panel: Option<OpenPanel>,
     pub timer_remaining_secs: Option<u32>,
     pub timer_paused: bool,
+    pub shutdown_timer_secs: Option<u32>,
+    pub custom_shutdown_mins: u32,
     pub active_window_id: Option<u64>,
     pub search_query: String,
     pub search_selected: usize,
+    pub search_scroll: usize,
     pub apps_filter: String,
-    pub apps_page: usize,
+    pub apps_scroll_row: usize,
     pub chat_input: String,
+    pub chat_scroll: usize,
+    pub profile_name_input: String,
     pub task_sort_mode: u8,
     pub taskmgr_show_startup: bool,
+    pub taskmgr_scroll: usize,
     pub tray_subview: TraySubview,
-    pub explorer_page: usize,
+    pub tray_scroll: usize,
+    pub pending_power_action: Option<PowerAction>,
+    pub explorer_scroll_row: usize,
     pub orb_expanded: bool,
     pub force_orb: bool,
     pub last_has_open_app: bool,
@@ -376,7 +441,8 @@ impl BarController {
         matches!(
             self.active_panel,
             Some(OpenPanel::StartHub | OpenPanel::AiChat | OpenPanel::AllApps)
-        )
+        ) || (self.active_panel == Some(OpenPanel::QuickSettings)
+            && self.tray_subview == TraySubview::Profile)
     }
 
     pub fn on_pointer_move(&mut self, scene: &BarScene, pt: Point) -> bool {
@@ -414,11 +480,16 @@ impl BarController {
         }
         if let Some(pressed) = was_pressed
             && pressed != primary
+            && !matches!(
+                (&pressed, &primary),
+                (BarAction::ScrollPanelTo(_), BarAction::ScrollPanelTo(_))
+            )
         {
             return None;
         }
         if let Some(panel) = &scene.panel
             && panel.spec.contains(pt)
+            && !matches!(primary, BarAction::ScrollPanelTo(_))
             && !panel.buttons.iter().any(|b| b.spec.contains(pt))
             && !panel.tiles.iter().any(|t| t.spec.contains(pt))
             && !panel.rows.iter().any(|r| r.spec.contains(pt))
@@ -467,6 +538,7 @@ impl BarController {
 
     pub fn on_escape(&mut self) -> bool {
         if self.active_panel.take().is_some() {
+            self.pending_power_action = None;
             true
         } else if self.orb_expanded {
             self.orb_expanded = false;
@@ -487,6 +559,7 @@ impl BarController {
                 }
                 self.search_query.push(ch);
                 self.search_selected = 0;
+                self.search_scroll = 0;
                 true
             }
             Some(OpenPanel::AiChat) => {
@@ -501,7 +574,14 @@ impl BarController {
                     return false;
                 }
                 self.apps_filter.push(ch);
-                self.apps_page = 0;
+                self.apps_scroll_row = 0;
+                true
+            }
+            Some(OpenPanel::QuickSettings) if self.tray_subview == TraySubview::Profile => {
+                if self.profile_name_input.chars().count() >= 32 {
+                    return false;
+                }
+                self.profile_name_input.push(ch);
                 true
             }
             _ => false,
@@ -514,6 +594,7 @@ impl BarController {
                 let popped = self.search_query.pop().is_some();
                 if popped {
                     self.search_selected = 0;
+                    self.search_scroll = 0;
                 }
                 popped
             }
@@ -521,9 +602,12 @@ impl BarController {
             Some(OpenPanel::AllApps) => {
                 let popped = self.apps_filter.pop().is_some();
                 if popped {
-                    self.apps_page = 0;
+                    self.apps_scroll_row = 0;
                 }
                 popped
+            }
+            Some(OpenPanel::QuickSettings) if self.tray_subview == TraySubview::Profile => {
+                self.profile_name_input.pop().is_some()
             }
             _ => false,
         }
@@ -540,7 +624,208 @@ impl BarController {
         };
         let changed = next != self.search_selected;
         self.search_selected = next;
+        if self.search_selected < self.search_scroll {
+            self.search_scroll = self.search_selected;
+        } else if self.search_selected >= self.search_scroll + 5 {
+            self.search_scroll = self.search_selected - 4;
+        }
         changed
+    }
+
+    pub fn on_scroll(&mut self, steps: i32, snapshot: &BarSnapshot) -> bool {
+        if steps == 0 {
+            return false;
+        }
+        let Some(panel) = self.active_panel else {
+            return false;
+        };
+        let mag = steps.unsigned_abs() as usize;
+        match panel {
+            OpenPanel::ExplorerPanel => {
+                let max_scroll = if snapshot.explorer_path == "::ThisPC" {
+                    snapshot.drives.len().div_ceil(2).saturating_sub(3)
+                } else {
+                    snapshot.explorer_entries.len().div_ceil(4).saturating_sub(3)
+                };
+                let cur = self.explorer_scroll_row.min(max_scroll);
+                let next = if steps < 0 {
+                    cur.saturating_add(mag).min(max_scroll)
+                } else {
+                    cur.saturating_sub(mag)
+                };
+                let changed = next != self.explorer_scroll_row;
+                self.explorer_scroll_row = next;
+                changed
+            }
+            OpenPanel::AllApps => {
+                let q = self.apps_filter.trim().to_ascii_lowercase();
+                let count = snapshot
+                    .installed_apps
+                    .iter()
+                    .filter(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
+                    .count();
+                let max_scroll = count.div_ceil(4).saturating_sub(3);
+                let cur = self.apps_scroll_row.min(max_scroll);
+                let next = if steps < 0 {
+                    cur.saturating_add(mag).min(max_scroll)
+                } else {
+                    cur.saturating_sub(mag)
+                };
+                let changed = next != self.apps_scroll_row;
+                self.apps_scroll_row = next;
+                changed
+            }
+            OpenPanel::AiChat => {
+                let vis = if snapshot.ai_pending_action.is_some() {
+                    7
+                } else {
+                    8
+                };
+                let total = wrap_chat_lines(&snapshot.ai_chat_messages, 66).len();
+                let max_scroll = total.saturating_sub(vis);
+                let cur = self.chat_scroll.min(max_scroll);
+                let delta = mag.saturating_mul(2);
+                let next = if steps > 0 {
+                    cur.saturating_add(delta).min(max_scroll)
+                } else {
+                    cur.saturating_sub(delta)
+                };
+                let changed = next != self.chat_scroll;
+                self.chat_scroll = next;
+                changed
+            }
+            OpenPanel::SystemMonitor => {
+                let max_scroll = if !self.taskmgr_show_startup {
+                    snapshot.top_processes.len().saturating_sub(5)
+                } else {
+                    snapshot.startup_items.len().saturating_sub(6)
+                };
+                let cur = self.taskmgr_scroll.min(max_scroll);
+                let next = if steps < 0 {
+                    cur.saturating_add(mag).min(max_scroll)
+                } else {
+                    cur.saturating_sub(mag)
+                };
+                let changed = next != self.taskmgr_scroll;
+                self.taskmgr_scroll = next;
+                changed
+            }
+            OpenPanel::QuickSettings => {
+                let max_scroll = match self.tray_subview {
+                    TraySubview::Overview => snapshot.windows.len().saturating_sub(2),
+                    TraySubview::Wifi => {
+                        let vis = if snapshot.wifi_location_blocked { 5 } else { 6 };
+                        snapshot.wifi_networks.len().saturating_sub(vis)
+                    }
+                    TraySubview::Bluetooth => snapshot.bt_devices.len().saturating_sub(7),
+                    TraySubview::Power | TraySubview::Profile => 0,
+                };
+                let cur = self.tray_scroll.min(max_scroll);
+                let next = if steps < 0 {
+                    cur.saturating_add(mag).min(max_scroll)
+                } else {
+                    cur.saturating_sub(mag)
+                };
+                let changed = next != self.tray_scroll;
+                self.tray_scroll = next;
+                changed
+            }
+            OpenPanel::StartHub => {
+                let max_scroll = snapshot.search_results.len().saturating_sub(5);
+                let cur = self.search_scroll.min(max_scroll);
+                let next = if steps < 0 {
+                    cur.saturating_add(mag).min(max_scroll)
+                } else {
+                    cur.saturating_sub(mag)
+                };
+                let changed = next != self.search_scroll;
+                self.search_scroll = next;
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    pub fn on_scroll_to(&mut self, permille: u16, snapshot: &BarSnapshot) -> bool {
+        let Some(panel) = self.active_panel else {
+            return false;
+        };
+        let ratio = (f32::from(permille.min(1000)) / 1000.0).clamp(0.0, 1.0);
+        let target = |max: usize| ((ratio * max as f32).round() as usize).min(max);
+        match panel {
+            OpenPanel::ExplorerPanel => {
+                let max_scroll = if snapshot.explorer_path == "::ThisPC" {
+                    snapshot.drives.len().div_ceil(2).saturating_sub(3)
+                } else {
+                    snapshot.explorer_entries.len().div_ceil(4).saturating_sub(3)
+                };
+                let next = target(max_scroll);
+                let changed = next != self.explorer_scroll_row;
+                self.explorer_scroll_row = next;
+                changed
+            }
+            OpenPanel::AllApps => {
+                let q = self.apps_filter.trim().to_ascii_lowercase();
+                let count = snapshot
+                    .installed_apps
+                    .iter()
+                    .filter(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
+                    .count();
+                let max_scroll = count.div_ceil(4).saturating_sub(3);
+                let next = target(max_scroll);
+                let changed = next != self.apps_scroll_row;
+                self.apps_scroll_row = next;
+                changed
+            }
+            OpenPanel::AiChat => {
+                let vis = if snapshot.ai_pending_action.is_some() {
+                    7
+                } else {
+                    8
+                };
+                let total = wrap_chat_lines(&snapshot.ai_chat_messages, 66).len();
+                let max_scroll = total.saturating_sub(vis);
+                let top_offset = target(max_scroll);
+                let next = max_scroll.saturating_sub(top_offset);
+                let changed = next != self.chat_scroll;
+                self.chat_scroll = next;
+                changed
+            }
+            OpenPanel::SystemMonitor => {
+                let max_scroll = if !self.taskmgr_show_startup {
+                    snapshot.top_processes.len().saturating_sub(5)
+                } else {
+                    snapshot.startup_items.len().saturating_sub(6)
+                };
+                let next = target(max_scroll);
+                let changed = next != self.taskmgr_scroll;
+                self.taskmgr_scroll = next;
+                changed
+            }
+            OpenPanel::QuickSettings => {
+                let max_scroll = match self.tray_subview {
+                    TraySubview::Overview => snapshot.windows.len().saturating_sub(2),
+                    TraySubview::Wifi => {
+                        let vis = if snapshot.wifi_location_blocked { 5 } else { 6 };
+                        snapshot.wifi_networks.len().saturating_sub(vis)
+                    }
+                    TraySubview::Bluetooth => snapshot.bt_devices.len().saturating_sub(7),
+                    TraySubview::Power | TraySubview::Profile => 0,
+                };
+                let next = target(max_scroll);
+                let changed = next != self.tray_scroll;
+                self.tray_scroll = next;
+                changed
+            }
+            OpenPanel::StartHub => {
+                let max_scroll = snapshot.search_results.len().saturating_sub(5);
+                let next = target(max_scroll);
+                let changed = next != self.search_scroll;
+                self.search_scroll = next;
+                changed
+            }
+            _ => false,
+        }
     }
 
     pub fn on_tick_1s(&mut self) -> bool {
@@ -562,6 +847,7 @@ impl BarController {
     pub fn apply_local_action(&mut self, config: &mut Config, action: &BarAction) -> bool {
         match action {
             BarAction::TogglePanel(panel) => {
+                self.pending_power_action = None;
                 self.active_panel = if self.active_panel == Some(*panel) {
                     None
                 } else {
@@ -569,46 +855,99 @@ impl BarController {
                 };
                 if self.active_panel == Some(OpenPanel::StartHub) {
                     self.search_selected = 0;
+                    self.search_scroll = 0;
                 }
                 if self.active_panel == Some(OpenPanel::QuickSettings) {
                     self.tray_subview = TraySubview::Overview;
+                    self.tray_scroll = 0;
                 }
                 if self.active_panel == Some(OpenPanel::AllApps) {
-                    self.apps_page = 0;
+                    self.apps_scroll_row = 0;
                 }
+                if self.active_panel == Some(OpenPanel::AiChat) {
+                    self.chat_scroll = 0;
+                }
+                if self.active_panel == Some(OpenPanel::SystemMonitor) {
+                    self.taskmgr_scroll = 0;
+                }
+                if self.active_panel == Some(OpenPanel::ExplorerPanel) {
+                    self.explorer_scroll_row = 0;
+                }
+                true
+            }
+            BarAction::RequestPowerAction(act) => {
+                self.active_panel = Some(OpenPanel::QuickSettings);
+                self.tray_subview = TraySubview::Power;
+                self.pending_power_action = Some(*act);
+                true
+            }
+            BarAction::CancelPowerAction => {
+                self.pending_power_action = None;
+                true
+            }
+            BarAction::SetShutdownTimer(secs) => {
+                self.shutdown_timer_secs = Some((*secs).max(1));
+                true
+            }
+            BarAction::AdjustCustomShutdown(delta_mins) => {
+                let cur = if self.custom_shutdown_mins == 0 {
+                    15
+                } else {
+                    self.custom_shutdown_mins
+                };
+                self.custom_shutdown_mins = (cur as i32 + delta_mins).clamp(5, 720) as u32;
+                true
+            }
+            BarAction::StartCustomShutdownTimer => {
+                let mins = if self.custom_shutdown_mins == 0 {
+                    15
+                } else {
+                    self.custom_shutdown_mins
+                };
+                self.shutdown_timer_secs = Some(mins * 60);
+                true
+            }
+            BarAction::CancelShutdownTimer => self.shutdown_timer_secs.take().is_some(),
+            BarAction::ToggleCompanion => {
+                config.companion.enabled = !config.companion.enabled;
                 true
             }
             BarAction::AppsPrevPage => {
-                self.apps_page = self.apps_page.saturating_sub(1);
+                self.apps_scroll_row = self.apps_scroll_row.saturating_sub(3);
                 true
             }
             BarAction::AppsNextPage => {
-                self.apps_page = self.apps_page.saturating_add(1);
+                self.apps_scroll_row = self.apps_scroll_row.saturating_add(3);
                 true
             }
             BarAction::ClearAppsFilter => {
-                let had = !self.apps_filter.is_empty() || self.apps_page != 0;
+                let had = !self.apps_filter.is_empty() || self.apps_scroll_row != 0;
                 self.apps_filter.clear();
-                self.apps_page = 0;
+                self.apps_scroll_row = 0;
                 had
             }
             BarAction::OpenTraySubview(view) => {
+                self.pending_power_action = None;
                 self.tray_subview = *view;
+                self.tray_scroll = 0;
                 true
             }
             BarAction::CycleTaskSort => {
                 self.task_sort_mode = (self.task_sort_mode + 1) % 3;
+                self.taskmgr_scroll = 0;
                 true
             }
             BarAction::ToggleTaskMgrView => {
                 self.taskmgr_show_startup = !self.taskmgr_show_startup;
+                self.taskmgr_scroll = 0;
                 true
             }
             BarAction::CycleBarLayout => {
                 config.bar.layout = match config.bar.layout {
+                    BarLayout::Continuous => BarLayout::FloatingIslands,
                     BarLayout::FloatingIslands => BarLayout::FullWidth,
                     BarLayout::FullWidth => BarLayout::LeftAligned,
-                    BarLayout::LeftAligned => BarLayout::FloatingIslands,
+                    BarLayout::LeftAligned => BarLayout::Continuous,
                 };
                 true
             }
@@ -617,6 +956,10 @@ impl BarController {
                     ThemeMode::Dark => ThemeMode::Light,
                     ThemeMode::Light | ThemeMode::HighContrast => ThemeMode::Dark,
                 };
+                true
+            }
+            BarAction::CycleLocale => {
+                config.locale = velvet_core::i18n::cycle_locale(&config.locale).to_string();
                 true
             }
             BarAction::StartFocusTimer(secs) => {
@@ -666,7 +1009,10 @@ impl BarController {
                 self.force_orb = true;
                 true
             }
-            BarAction::DismissPanels => self.active_panel.take().is_some(),
+            BarAction::DismissPanels => {
+                self.pending_power_action = None;
+                self.active_panel.take().is_some()
+            }
             BarAction::ActivateWindow(id) => {
                 self.active_window_id = Some(*id);
                 self.orb_expanded = false;
@@ -684,12 +1030,83 @@ impl BarController {
         Some(format!("{prefix} {mins:02}:{rem:02}"))
     }
 
+    pub fn format_shutdown_timer(&self) -> Option<String> {
+        let secs = self.shutdown_timer_secs?;
+        if secs >= 3600 {
+            Some(format!(
+                "Off {:02}:{:02}:{:02}",
+                secs / 3600,
+                (secs % 3600) / 60,
+                secs % 60
+            ))
+        } else {
+            Some(format!("Off {:02}:{:02}", secs / 60, secs % 60))
+        }
+    }
+
+    /// Ticks the optional custom shutdown timer by 1 second. Returns `true` when it hits zero!
+    pub fn tick_shutdown_timer(&mut self) -> bool {
+        let Some(secs) = self.shutdown_timer_secs else {
+            return false;
+        };
+        if secs <= 1 {
+            self.shutdown_timer_secs = None;
+            true
+        } else {
+            self.shutdown_timer_secs = Some(secs - 1);
+            false
+        }
+    }
+
+    pub fn compute_companion_mood(&self, snapshot: &BarSnapshot) -> CompanionMood {
+        if snapshot.ai_busy {
+            return CompanionMood::Thinking;
+        }
+        let alert = ["Leak", "Spike", "Suspicious", "High"]
+            .iter()
+            .any(|p| snapshot.task_health_summary.starts_with(p));
+        if alert || self.pending_power_action.is_some() {
+            return CompanionMood::Alert;
+        }
+        if self.shutdown_timer_secs.is_some() {
+            return CompanionMood::Sleepy;
+        }
+        if snapshot.media.as_ref().is_some_and(|m| m.is_playing) || self.timer_remaining_secs.is_some() {
+            return CompanionMood::Happy;
+        }
+        if snapshot.companion_blink {
+            return CompanionMood::Blink;
+        }
+        CompanionMood::Calm
+    }
+
+    fn build_companion(
+        &self,
+        config: &Config,
+        monitor: &MonitorInfo,
+        snapshot: &BarSnapshot,
+    ) -> Option<(SquircleSpec, CompanionMood)> {
+        if !config.companion.enabled || snapshot.fullscreen {
+            return None;
+        }
+        let size = 44.0_f32;
+        let x = (monitor.work_area.right() - size - 10.0).max(monitor.work_area.x + 8.0);
+        let y = (monitor.work_area.center().y - size * 0.5 - 56.0).clamp(
+            monitor.work_area.y + 16.0,
+            (monitor.work_area.bottom() - size - 72.0).max(monitor.work_area.y + 16.0),
+        );
+        let spec = SquircleSpec::new(Rect::new(x, y, size, size), 18.0, 0.72);
+        Some((spec, self.compute_companion_mood(snapshot)))
+    }
+
     pub fn build_scene(&self, config: &Config, monitor: &MonitorInfo, snapshot: &BarSnapshot) -> BarScene {
         if snapshot.fullscreen {
             return BarScene {
                 visible: false,
+                bar_shell: None,
                 islands: Vec::new(),
                 panel: None,
+                companion: None,
             };
         }
 
@@ -713,6 +1130,8 @@ impl BarController {
                 pressed,
                 active: false,
                 accent_dot: false,
+                docked: false,
+                divider_left: false,
                 chips: Vec::new(),
                 action,
             }];
@@ -726,8 +1145,10 @@ impl BarController {
             };
             return BarScene {
                 visible: true,
+                bar_shell: None,
                 islands,
                 panel,
+                companion: self.build_companion(config, monitor, snapshot),
             };
         }
 
@@ -745,6 +1166,8 @@ impl BarController {
         };
         let layout =
             BarLayoutEngine::compute_islands_with_apps_width(config, monitor, &pill_state, apps_width);
+        let bar_shell = BarLayoutEngine::compute_bar_shell(config, &layout);
+        let is_continuous = bar_shell.is_some();
 
         let ram_pct = if snapshot.system.memory_total_bytes > 0 {
             (snapshot.system.memory_used_bytes as f64 / snapshot.system.memory_total_bytes as f64 * 100.0)
@@ -753,6 +1176,7 @@ impl BarController {
             0.0
         };
 
+        let tr = velvet_core::i18n::Translator::new(config.locale.as_str());
         let mut islands = Vec::with_capacity(layout.len());
         for (kind, spec) in layout {
             let action = island_primary_action(kind);
@@ -773,7 +1197,7 @@ impl BarController {
                         self.hovered_action.as_ref(),
                     );
                     let empty_label = if chips.is_empty() {
-                        "Desktop".to_string()
+                        tr.tr("bar.desktop").to_string()
                     } else {
                         String::new()
                     };
@@ -782,9 +1206,9 @@ impl BarController {
                 BarIslandKind::Pill => {
                     if let Some(timer_text) = self.format_timer() {
                         let sub = if self.timer_paused {
-                            "Click to resume".to_string()
+                            tr.tr("pill.resume").to_string()
                         } else {
-                            "Central Pill".to_string()
+                            tr.tr("bar.central_pill").to_string()
                         };
                         (timer_text, sub, !self.timer_paused, Vec::new())
                     } else if let Some(msg) = &snapshot.status_message {
@@ -797,7 +1221,7 @@ impl BarController {
                     } else if let Some(first) = snapshot.windows.first() {
                         (
                             truncate_label(&first.title, 18),
-                            "Central Pill".to_string(),
+                            tr.tr("bar.central_pill").to_string(),
                             false,
                             Vec::new(),
                         )
@@ -805,9 +1229,9 @@ impl BarController {
                         (
                             "Redemption 2.0".to_string(),
                             if snapshot.ai_ready {
-                                "Qwen3 AI · Ready".to_string()
+                                tr.tr("bar.qwen_ready").to_string()
                             } else {
-                                "Watcher Active".to_string()
+                                tr.tr("bar.watcher_active").to_string()
                             },
                             snapshot.ai_ready,
                             Vec::new(),
@@ -830,9 +1254,9 @@ impl BarController {
                         snapshot.system.cpu_total_percent, ram_pct
                     ),
                     if snapshot.ai_ready {
-                        "Qwen3 AI".to_string()
+                        tr.tr("bar.qwen_short").to_string()
                     } else {
-                        "Watcher".to_string()
+                        tr.tr("bar.watcher").to_string()
                     },
                     snapshot.system.cpu_total_percent >= 85.0 || ram_pct >= 90.0,
                     Vec::new(),
@@ -841,6 +1265,12 @@ impl BarController {
                     String::new(),
                     String::new(),
                     !snapshot.windows.is_empty(),
+                    Vec::new(),
+                ),
+                BarIslandKind::Lang => (
+                    velvet_core::i18n::normalize_locale(&config.locale).to_ascii_uppercase(),
+                    String::new(),
+                    false,
                     Vec::new(),
                 ),
                 BarIslandKind::Clock => (
@@ -852,6 +1282,17 @@ impl BarController {
                 BarIslandKind::MoState => (String::new(), String::new(), false, Vec::new()),
             };
 
+            let divider_left = is_continuous
+                && matches!(
+                    kind,
+                    BarIslandKind::Apps
+                        | BarIslandKind::Pill
+                        | BarIslandKind::Weather
+                        | BarIslandKind::SystemStats
+                        | BarIslandKind::QuickSettings
+                        | BarIslandKind::Lang
+                        | BarIslandKind::Clock
+                );
             islands.push(IslandCard {
                 kind,
                 spec,
@@ -861,6 +1302,8 @@ impl BarController {
                 pressed,
                 active,
                 accent_dot,
+                docked: is_continuous,
+                divider_left,
                 chips,
                 action,
             });
@@ -876,8 +1319,10 @@ impl BarController {
 
         BarScene {
             visible: true,
+            bar_shell,
             islands,
             panel,
+            companion: self.build_companion(config, monitor, snapshot),
         }
     }
 
@@ -971,6 +1416,8 @@ impl BarController {
             pressed: self.pressed_action.as_ref() == Some(&action),
             active: self.active_panel == Some(OpenPanel::MoState),
             accent_dot,
+            docked: false,
+            divider_left: false,
             chips: Vec::new(),
             action,
         }
@@ -989,8 +1436,8 @@ impl BarController {
             OpenPanel::ExplorerPanel | OpenPanel::AllApps => 760.0_f32,
             OpenPanel::SystemMonitor => 620.0_f32,
             OpenPanel::AiChat => 580.0_f32,
-            OpenPanel::MoState => 540.0_f32,
-            OpenPanel::StartHub | OpenPanel::QuickSettings => 432.0_f32,
+            OpenPanel::MoState | OpenPanel::StartHub => 540.0_f32,
+            OpenPanel::QuickSettings => 432.0_f32,
             _ => 356.0_f32,
         }
         .min((monitor.work_area.w - 24.0).max(240.0));
@@ -1001,8 +1448,8 @@ impl BarController {
             OpenPanel::SystemMonitor | OpenPanel::AiChat => {
                 456.0_f32.min((monitor.work_area.h - 76.0).max(340.0))
             }
-            OpenPanel::QuickSettings => 516.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
-            OpenPanel::StartHub => 348.0,
+            OpenPanel::QuickSettings => 568.0_f32.min((monitor.work_area.h - 76.0).max(320.0)),
+            OpenPanel::StartHub => 356.0,
             OpenPanel::MoState => 236.0,
             OpenPanel::PillHome => 242.0,
             OpenPanel::WeatherCard | OpenPanel::ClockCalendar => 206.0,
@@ -1034,11 +1481,15 @@ impl BarController {
         let used_gib = snapshot.system.memory_used_bytes as f64 / 1_073_741_824.0;
         let total_gib = snapshot.system.memory_total_bytes as f64 / 1_073_741_824.0;
 
+        let tr = velvet_core::i18n::Translator::new(config.locale.as_str());
+        let rtl = tr.is_rtl();
         let mut search_query = None;
+        let mut header_avatar = None;
         let mut sparklines = Vec::new();
         let mut stats = Vec::new();
         let mut row_defs: Vec<(String, String, bool, bool, u8, BarAction)> = Vec::new();
         let mut tiles = Vec::new();
+        let mut scrollbar = None;
         let mut row_top_y = spec.rect.y + 68.0;
         let button_defs: Vec<(String, String, ButtonIcon, bool, BarAction)>;
         let title: String;
@@ -1046,11 +1497,27 @@ impl BarController {
 
         match kind {
             OpenPanel::StartHub => {
-                title = "Search & Start".to_string();
-                subtitle = "Type to search apps or calculate · Esc closes".to_string();
+                let display_name = if !config.profile.name.trim().is_empty() {
+                    config.profile.name.trim()
+                } else if !snapshot.user_name.is_empty() {
+                    snapshot.user_name.as_str()
+                } else {
+                    "Search & Start"
+                };
+                title = display_name.to_string();
+                header_avatar = snapshot.user_avatar.clone();
+                subtitle = tr.tr("start.subtitle").to_string();
                 search_query = Some(self.search_query.clone());
                 row_top_y = spec.rect.y + 106.0;
-                for (idx, item) in snapshot.search_results.iter().take(5).enumerate() {
+                let total_results = snapshot.search_results.len();
+                let search_scroll = self.search_scroll.min(total_results.saturating_sub(5));
+                for (idx, item) in snapshot
+                    .search_results
+                    .iter()
+                    .enumerate()
+                    .skip(search_scroll)
+                    .take(5)
+                {
                     row_defs.push((
                         item.title.clone(),
                         item.subtitle.clone(),
@@ -1060,25 +1527,47 @@ impl BarController {
                         BarAction::LaunchSearchItem(item.id.clone()),
                     ));
                 }
+                scrollbar = make_scrollbar(spec.rect, row_top_y, 166.0, search_scroll, 5, total_results);
                 button_defs = vec![
                     (
-                        "File Explorer".to_string(),
-                        "Browse files".to_string(),
+                        tr.tr("start.explorer").to_string(),
+                        tr.tr("start.explorer_sub").to_string(),
                         ButtonIcon::Drives,
                         false,
                         BarAction::TogglePanel(OpenPanel::ExplorerPanel),
                     ),
                     (
-                        "Task Manager".to_string(),
-                        "Processes & graphs".to_string(),
+                        tr.tr("start.taskmgr").to_string(),
+                        tr.tr("start.taskmgr_sub").to_string(),
                         ButtonIcon::Spark,
                         false,
                         BarAction::TogglePanel(OpenPanel::SystemMonitor),
                     ),
+                    (
+                        tr.tr("power.off").to_string(),
+                        tr.tr("power.off_sub").to_string(),
+                        ButtonIcon::Power,
+                        false,
+                        BarAction::RequestPowerAction(PowerAction::Shutdown),
+                    ),
+                    (
+                        tr.tr("power.restart").to_string(),
+                        tr.tr("power.restart_sub").to_string(),
+                        ButtonIcon::Restart,
+                        false,
+                        BarAction::RequestPowerAction(PowerAction::Restart),
+                    ),
+                    (
+                        tr.tr("power.hibernate").to_string(),
+                        tr.tr("power.hibernate_sub").to_string(),
+                        ButtonIcon::Hibernate,
+                        false,
+                        BarAction::RequestPowerAction(PowerAction::Hibernate),
+                    ),
                 ];
             }
             OpenPanel::SystemMonitor => {
-                title = "System Intelligence Center".to_string();
+                title = tr.tr("taskmgr.title").to_string();
                 if !self.taskmgr_show_startup {
                     let ai_prefix = if snapshot.ai_ready {
                         "Qwen3-1.7B Ready"
@@ -1108,7 +1597,15 @@ impl BarController {
                         },
                     ];
                     row_top_y = spec.rect.y + 148.0;
-                    for (idx, (proc, is_protected)) in snapshot.top_processes.iter().take(5).enumerate() {
+                    let total_procs = snapshot.top_processes.len();
+                    let proc_scroll = self.taskmgr_scroll.min(total_procs.saturating_sub(5));
+                    for (idx, (proc, is_protected)) in snapshot
+                        .top_processes
+                        .iter()
+                        .enumerate()
+                        .skip(proc_scroll)
+                        .take(5)
+                    {
                         let mb = proc.memory_bytes as f64 / 1_048_576.0;
                         let (alert_tier, alert_label) = snapshot
                             .top_process_alerts
@@ -1135,35 +1632,40 @@ impl BarController {
                             BarAction::TerminateProcess(proc.pid),
                         ));
                     }
+                    scrollbar = make_scrollbar(spec.rect, row_top_y, 166.0, proc_scroll, 5, total_procs);
                     let sort_name = match self.task_sort_mode {
-                        1 => "Memory",
-                        2 => "Alerts",
-                        _ => "Impact",
+                        1 => tr.tr("taskmgr.sort_memory"),
+                        2 => tr.tr("taskmgr.sort_alerts"),
+                        _ => tr.tr("taskmgr.sort_impact"),
                     };
                     button_defs = vec![
                         (
-                            format!("Sort: {sort_name}"),
+                            sort_name.to_string(),
                             "Impact / RAM".to_string(),
                             ButtonIcon::None,
                             true,
                             BarAction::CycleTaskSort,
                         ),
                         (
-                            format!("Startup ({})", snapshot.startup_optional_count),
+                            format!(
+                                "{} ({})",
+                                tr.tr("taskmgr.startup"),
+                                snapshot.startup_optional_count
+                            ),
                             "Boot apps".to_string(),
                             ButtonIcon::None,
                             false,
                             BarAction::ToggleTaskMgrView,
                         ),
                         (
-                            "Optimize".to_string(),
+                            tr.tr("taskmgr.optimize").to_string(),
                             "Safe cleanup".to_string(),
                             ButtonIcon::None,
                             false,
                             BarAction::OptimizeSystemSafe,
                         ),
                         (
-                            "Explain AI".to_string(),
+                            tr.tr("taskmgr.explain_ai").to_string(),
                             if snapshot.ai_ready {
                                 "Qwen3 Ready"
                             } else {
@@ -1189,8 +1691,10 @@ impl BarController {
                         snapshot.startup_optional_count
                     );
                     row_top_y = spec.rect.y + 68.0;
+                    let total_startup = snapshot.startup_items.len();
+                    let startup_scroll = self.taskmgr_scroll.min(total_startup.saturating_sub(6));
                     for (name, recommendation, alert_tier, is_protected) in
-                        snapshot.startup_items.iter().take(6)
+                        snapshot.startup_items.iter().skip(startup_scroll).take(6)
                     {
                         row_defs.push((
                             name.clone(),
@@ -1201,6 +1705,7 @@ impl BarController {
                             BarAction::DisableStartupApp(name.clone()),
                         ));
                     }
+                    scrollbar = make_scrollbar(spec.rect, row_top_y, 200.0, startup_scroll, 6, total_startup);
                     button_defs = vec![
                         (
                             String::new(),
@@ -1243,16 +1748,18 @@ impl BarController {
                 let inner_w = (spec.rect.w - pad * 2.0).max(160.0);
                 let gap = 10.0_f32;
                 if snapshot.explorer_path == "::ThisPC" {
-                    title = "This PC".to_string();
+                    title = tr.tr("explorer.this_pc").to_string();
                     subtitle = format!(
                         "{} drives · Click any disk or quick folder to open",
                         snapshot.drives.len()
                     );
                     let drive_cols = 2usize;
+                    let total_drive_rows = snapshot.drives.len().div_ceil(drive_cols);
+                    let drive_scroll = self.explorer_scroll_row.min(total_drive_rows.saturating_sub(3));
                     let drive_w = ((inner_w - gap) / drive_cols as f32).max(120.0);
                     let drive_h = 84.0_f32;
                     let mut last_y = spec.rect.y + 70.0;
-                    for (idx, d) in snapshot.drives.iter().take(6).enumerate() {
+                    for (idx, d) in snapshot.drives.iter().skip(drive_scroll * 2).take(6).enumerate() {
                         let col = idx % drive_cols;
                         let row = idx / drive_cols;
                         let tx = spec.rect.x + pad + col as f32 * (drive_w + gap);
@@ -1291,6 +1798,14 @@ impl BarController {
                             action,
                         });
                     }
+                    scrollbar = make_scrollbar(
+                        spec.rect,
+                        spec.rect.y + 70.0,
+                        272.0,
+                        drive_scroll,
+                        3,
+                        total_drive_rows,
+                    );
                     let qf_y = last_y + 16.0;
                     let qf_h = 92.0_f32;
                     if !snapshot.quick_folders.is_empty() && qf_y + qf_h <= spec.rect.bottom() - 68.0 {
@@ -1349,18 +1864,22 @@ impl BarController {
                     ));
                     button_defs = btns;
                 } else {
-                    const PER_PAGE: usize = 12;
+                    const COLS: usize = 4;
+                    const VIS_ROWS: usize = 3;
                     let total_items = snapshot.explorer_entries.len();
-                    let total_pages = total_items.div_ceil(PER_PAGE).max(1);
-                    let page = self.explorer_page.min(total_pages - 1);
+                    let total_rows = total_items.div_ceil(COLS).max(1);
+                    let max_scroll = total_rows.saturating_sub(VIS_ROWS);
+                    let scroll_row = self.explorer_scroll_row.min(max_scroll);
+                    let end_row = (scroll_row + VIS_ROWS).min(total_rows);
                     title = friendly_folder_title(&snapshot.explorer_path, &snapshot.drives);
-                    subtitle = if total_pages > 1 {
+                    subtitle = if max_scroll > 0 {
                         format!(
-                            "{} · {} items · Page {}/{}",
-                            truncate_label(&snapshot.explorer_path, 48),
+                            "{} · {} items · Rows {}–{}/{} · Scroll",
+                            truncate_label(&snapshot.explorer_path, 40),
                             total_items,
-                            page + 1,
-                            total_pages
+                            scroll_row + 1,
+                            end_row,
+                            total_rows
                         )
                     } else {
                         format!(
@@ -1369,17 +1888,16 @@ impl BarController {
                             total_items
                         )
                     };
-                    let cols = 4usize;
-                    let tile_w = ((inner_w - gap * (cols - 1) as f32) / cols as f32).max(80.0);
+                    let tile_w = ((inner_w - gap * (COLS - 1) as f32) / COLS as f32).max(80.0);
                     let tile_h = 96.0_f32;
                     let slice = snapshot
                         .explorer_entries
                         .iter()
-                        .skip(page * PER_PAGE)
-                        .take(PER_PAGE);
+                        .skip(scroll_row * COLS)
+                        .take(COLS * VIS_ROWS);
                     for (idx, entry) in slice.enumerate() {
-                        let col = idx % cols;
-                        let row = idx / cols;
+                        let col = idx % COLS;
+                        let row = idx / COLS;
                         let tx = spec.rect.x + pad + col as f32 * (tile_w + gap);
                         let ty = spec.rect.y + 68.0 + row as f32 * (tile_h + gap);
                         let (kind, ext_badge) = classify_file_tile(entry);
@@ -1431,19 +1949,19 @@ impl BarController {
                             BarAction::ExplorerThisPc,
                         ),
                     ];
-                    if total_pages > 1 {
+                    if max_scroll > 0 {
                         btns.push((
                             String::new(),
                             String::new(),
                             ButtonIcon::PagePrev,
-                            page > 0,
+                            scroll_row > 0,
                             BarAction::ExplorerPrevPage,
                         ));
                         btns.push((
                             String::new(),
                             String::new(),
                             ButtonIcon::PageNext,
-                            page + 1 < total_pages,
+                            scroll_row < max_scroll,
                             BarAction::ExplorerNextPage,
                         ));
                     } else {
@@ -1455,6 +1973,14 @@ impl BarController {
                             BarAction::DismissPanels,
                         ));
                     }
+                    scrollbar = make_scrollbar(
+                        spec.rect,
+                        spec.rect.y + 68.0,
+                        308.0,
+                        scroll_row,
+                        VIS_ROWS,
+                        total_rows,
+                    );
                     button_defs = btns;
                 }
             }
@@ -1540,102 +2066,118 @@ impl BarController {
             OpenPanel::QuickSettings => match self.tray_subview {
                 TraySubview::Overview => {
                     let layout_label = match config.bar.layout {
-                        BarLayout::FloatingIslands => "Floating",
-                        BarLayout::FullWidth => "Full Width",
-                        BarLayout::LeftAligned => "Left Aligned",
+                        BarLayout::Continuous => tr.tr("qs.layout_continuous"),
+                        BarLayout::FloatingIslands => tr.tr("qs.layout_floating"),
+                        BarLayout::FullWidth => tr.tr("qs.layout_full"),
+                        BarLayout::LeftAligned => tr.tr("qs.layout_left"),
                     };
                     let theme_label = match config.theme {
-                        ThemeMode::Dark => "Dark",
-                        ThemeMode::Light => "Light",
-                        ThemeMode::HighContrast => "Contrast",
+                        ThemeMode::Dark => tr.tr("qs.theme_dark"),
+                        ThemeMode::Light => tr.tr("qs.theme_light"),
+                        ThemeMode::HighContrast => tr.tr("qs.theme_contrast"),
                     };
                     let autostart_mark = if snapshot.autostart_enabled { "✓" } else { "○" };
                     let replace_mark = if snapshot.taskbar_replaced { "✓" } else { "○" };
                     let autohide_mark = if config.bar.auto_hide { "✓" } else { "○" };
                     let mostate_mark = if config.mostate.enabled { "✓" } else { "○" };
                     let sound_mark = if config.mostate.sound { "✓" } else { "○" };
-                    title = "System Tray & Quick Settings".to_string();
-                    subtitle = format!(
-                        "{} running apps · Inline Wi-Fi & Bluetooth flyouts",
-                        snapshot.windows.len()
-                    );
+                    let visi_mark = if config.companion.enabled { "✓" } else { "○" };
+                    let lang_name = velvet_core::i18n::locale_display_name(&config.locale);
+                    let lang_code = velvet_core::i18n::normalize_locale(&config.locale).to_ascii_uppercase();
+                    title = tr.tr("qs.title").to_string();
+                    subtitle = format!("{} {}", snapshot.windows.len(), tr.tr("qs.running"));
                     row_top_y = spec.rect.y + 66.0;
-                    for win in snapshot.windows.iter().take(3) {
+                    let total_wins = snapshot.windows.len();
+                    let win_scroll = self.tray_scroll.min(total_wins.saturating_sub(2));
+                    for win in snapshot.windows.iter().skip(win_scroll).take(2) {
                         row_defs.push((
                             truncate_label(&win.title, 34),
-                            if win.minimized { "Minimized" } else { "Active" }.to_string(),
+                            if win.minimized {
+                                tr.tr("qs.minimized")
+                            } else {
+                                tr.tr("qs.active")
+                            }
+                            .to_string(),
                             self.active_window_id == Some(win.id) && !win.minimized,
                             false,
                             0,
                             BarAction::ActivateWindow(win.id),
                         ));
                     }
+                    scrollbar = make_scrollbar(spec.rect, row_top_y, 64.0, win_scroll, 2, total_wins);
                     button_defs = vec![
                         (
-                            "Wi-Fi".to_string(),
-                            "Inline flyout".to_string(),
+                            tr.tr("qs.wifi").to_string(),
+                            tr.tr("qs.wifi_sub").to_string(),
                             ButtonIcon::Wifi,
                             true,
                             BarAction::OpenTraySubview(TraySubview::Wifi),
                         ),
                         (
-                            "Bluetooth".to_string(),
-                            "Paired list".to_string(),
+                            tr.tr("qs.bluetooth").to_string(),
+                            tr.tr("qs.bluetooth_sub").to_string(),
                             ButtonIcon::Bluetooth,
                             true,
                             BarAction::OpenTraySubview(TraySubview::Bluetooth),
                         ),
                         (
-                            format!("{autohide_mark} Auto-Hide Orb"),
+                            format!("{autohide_mark} {}", tr.tr("qs.autohide")),
                             "Collapse on open app".to_string(),
                             ButtonIcon::None,
                             config.bar.auto_hide,
                             BarAction::ToggleAutoHide,
                         ),
                         (
-                            "Hide to Orb".to_string(),
+                            tr.tr("qs.hide_orb").to_string(),
                             "Tuck to side now".to_string(),
                             ButtonIcon::None,
                             false,
                             BarAction::CollapseToOrb,
                         ),
                         (
-                            format!("Layout: {layout_label}"),
+                            format!("{}: {layout_label}", tr.tr("qs.layout")),
                             "Click to cycle".to_string(),
                             ButtonIcon::None,
                             true,
                             BarAction::CycleBarLayout,
                         ),
                         (
-                            format!("Theme: {theme_label}"),
+                            format!("{}: {theme_label}", tr.tr("qs.theme")),
                             "Click to toggle".to_string(),
                             ButtonIcon::None,
                             config.theme == ThemeMode::Light,
                             BarAction::ToggleTheme,
                         ),
                         (
-                            format!("{autostart_mark} Run with Windows"),
+                            format!("{}: {lang_name}", tr.tr("qs.lang")),
+                            format!("{lang_code} · EN / FR / AR"),
+                            ButtonIcon::None,
+                            config.locale != "en",
+                            BarAction::CycleLocale,
+                        ),
+                        (
+                            format!("{autostart_mark} {}", tr.tr("qs.autostart")),
                             "HKCU Run key".to_string(),
                             ButtonIcon::None,
                             snapshot.autostart_enabled,
                             BarAction::ToggleAutostart,
                         ),
                         (
-                            format!("{replace_mark} Replace Taskbar"),
+                            format!("{replace_mark} {}", tr.tr("qs.replace_tb")),
                             "Auto-restores on exit".to_string(),
                             ButtonIcon::None,
                             snapshot.taskbar_replaced,
                             BarAction::ToggleReplaceTaskbar,
                         ),
                         (
-                            format!("{mostate_mark} MoState™ Island"),
+                            format!("{mostate_mark} {}", tr.tr("qs.mostate")),
                             "Top-center activity".to_string(),
                             ButtonIcon::None,
                             config.mostate.enabled,
                             BarAction::ToggleMoState,
                         ),
                         (
-                            format!("{sound_mark} Whoosh SFX"),
+                            format!("{sound_mark} {}", tr.tr("qs.whoosh")),
                             "MoState™ expand audio".to_string(),
                             if config.mostate.sound {
                                 ButtonIcon::SoundOn
@@ -1646,15 +2188,29 @@ impl BarController {
                             BarAction::ToggleMoStateSound,
                         ),
                         (
-                            "File Explorer".to_string(),
-                            "This PC & disks".to_string(),
-                            ButtonIcon::Drives,
-                            false,
-                            BarAction::TogglePanel(OpenPanel::ExplorerPanel),
+                            tr.tr("qs.power").to_string(),
+                            tr.tr("qs.power_sub").to_string(),
+                            ButtonIcon::Power,
+                            self.shutdown_timer_secs.is_some(),
+                            BarAction::OpenTraySubview(TraySubview::Power),
                         ),
                         (
-                            "Exit Redemption".to_string(),
-                            "Restores taskbar".to_string(),
+                            format!("{visi_mark} {}", tr.tr("qs.visi")),
+                            tr.tr("qs.visi_sub").to_string(),
+                            ButtonIcon::Spark,
+                            config.companion.enabled,
+                            BarAction::ToggleCompanion,
+                        ),
+                        (
+                            tr.tr("qs.profile").to_string(),
+                            tr.tr("qs.profile_sub").to_string(),
+                            ButtonIcon::None,
+                            !config.profile.name.is_empty() || snapshot.user_avatar.is_some(),
+                            BarAction::OpenTraySubview(TraySubview::Profile),
+                        ),
+                        (
+                            tr.tr("qs.exit").to_string(),
+                            tr.tr("qs.exit_sub").to_string(),
                             ButtonIcon::Close,
                             false,
                             BarAction::ExitTryMode,
@@ -1662,7 +2218,7 @@ impl BarController {
                     ];
                 }
                 TraySubview::Wifi => {
-                    title = "Wi-Fi Networks".to_string();
+                    title = tr.tr("wifi.title").to_string();
                     let avail_count = snapshot
                         .wifi_networks
                         .iter()
@@ -1694,7 +2250,12 @@ impl BarController {
                             BarAction::Noop,
                         ));
                     } else {
-                        for (ssid, detail, is_connected) in snapshot.wifi_networks.iter().take(6) {
+                        let vis = if snapshot.wifi_location_blocked { 5 } else { 6 };
+                        let total_wifi = snapshot.wifi_networks.len();
+                        let wifi_scroll = self.tray_scroll.min(total_wifi.saturating_sub(vis));
+                        for (ssid, detail, is_connected) in
+                            snapshot.wifi_networks.iter().skip(wifi_scroll).take(vis)
+                        {
                             row_defs.push((
                                 truncate_label(ssid, 28),
                                 detail.clone(),
@@ -1708,6 +2269,14 @@ impl BarController {
                                 },
                             ));
                         }
+                        scrollbar = make_scrollbar(
+                            spec.rect,
+                            row_top_y,
+                            vis as f32 * 34.0 - 4.0,
+                            wifi_scroll,
+                            vis,
+                            total_wifi,
+                        );
                         if snapshot.wifi_location_blocked {
                             row_defs.push((
                                 "Enable Location to scan nearby Wi-Fi".to_string(),
@@ -1757,7 +2326,7 @@ impl BarController {
                         .filter(|(_, _, connected)| *connected)
                         .count();
                     let other_count = snapshot.bt_devices.len().saturating_sub(conn_count);
-                    title = "Bluetooth Devices".to_string();
+                    title = tr.tr("bt.title").to_string();
                     subtitle = if conn_count > 0 {
                         format!("{conn_count} connected · {other_count} available / paired")
                     } else {
@@ -1774,7 +2343,10 @@ impl BarController {
                             BarAction::Noop,
                         ));
                     } else {
-                        for (name, detail, is_connected) in snapshot.bt_devices.iter().take(7) {
+                        let total_bt = snapshot.bt_devices.len();
+                        let bt_scroll = self.tray_scroll.min(total_bt.saturating_sub(7));
+                        for (name, detail, is_connected) in snapshot.bt_devices.iter().skip(bt_scroll).take(7)
+                        {
                             row_defs.push((
                                 truncate_label(name, 30),
                                 detail.clone(),
@@ -1784,6 +2356,7 @@ impl BarController {
                                 BarAction::OpenSystemSetting("ms-settings:bluetooth".to_string()),
                             ));
                         }
+                        scrollbar = make_scrollbar(spec.rect, row_top_y, 234.0, bt_scroll, 7, total_bt);
                     }
                     button_defs = vec![
                         (
@@ -1809,13 +2382,311 @@ impl BarController {
                         ),
                     ];
                 }
+                TraySubview::Power => {
+                    title = tr.tr("power.title").to_string();
+                    row_top_y = spec.rect.y + 68.0;
+                    let hib_badge = if snapshot.hibernate_supported {
+                        "Ready"
+                    } else {
+                        "Disabled"
+                    };
+                    if let Some(armed) = self.pending_power_action {
+                        let (verb, tier, icon) = match armed {
+                            PowerAction::Shutdown => ("Turn Off", 3, ButtonIcon::Power),
+                            PowerAction::Restart => ("Restart", 3, ButtonIcon::Restart),
+                            PowerAction::Hibernate => ("Hibernate", 2, ButtonIcon::Hibernate),
+                        };
+                        subtitle = format!("Confirm {verb} · Native taskbar restores automatically");
+                        row_defs.push((
+                            format!("Confirm {verb} Windows now?"),
+                            "CONFIRM".to_string(),
+                            false,
+                            false,
+                            tier,
+                            BarAction::ConfirmPowerAction(armed),
+                        ));
+                        row_defs.push((
+                            "Turn Off — Shut down Windows cleanly".to_string(),
+                            "Power".to_string(),
+                            armed == PowerAction::Shutdown,
+                            false,
+                            0,
+                            BarAction::RequestPowerAction(PowerAction::Shutdown),
+                        ));
+                        row_defs.push((
+                            "Restart — Reboot Windows cleanly".to_string(),
+                            "Reboot".to_string(),
+                            armed == PowerAction::Restart,
+                            false,
+                            0,
+                            BarAction::RequestPowerAction(PowerAction::Restart),
+                        ));
+                        row_defs.push((
+                            "Hibernate — Save RAM to disk & power off".to_string(),
+                            hib_badge.to_string(),
+                            armed == PowerAction::Hibernate,
+                            false,
+                            0,
+                            BarAction::RequestPowerAction(PowerAction::Hibernate),
+                        ));
+                        button_defs = vec![
+                            (
+                                format!("Confirm {verb}"),
+                                "Execute now".to_string(),
+                                icon,
+                                true,
+                                BarAction::ConfirmPowerAction(armed),
+                            ),
+                            (
+                                "Cancel".to_string(),
+                                "Keep running".to_string(),
+                                ButtonIcon::Close,
+                                false,
+                                BarAction::CancelPowerAction,
+                            ),
+                            (
+                                String::new(),
+                                String::new(),
+                                ButtonIcon::Back,
+                                false,
+                                BarAction::OpenTraySubview(TraySubview::Overview),
+                            ),
+                            (
+                                String::new(),
+                                String::new(),
+                                ButtonIcon::Close,
+                                false,
+                                BarAction::DismissPanels,
+                            ),
+                        ];
+                    } else {
+                        let custom_mins = if self.custom_shutdown_mins == 0 {
+                            15
+                        } else {
+                            self.custom_shutdown_mins
+                        };
+                        subtitle = if let Some(t) = self.format_shutdown_timer() {
+                            format!("Timer active: {t} · Click Cancel to stop")
+                        } else {
+                            tr.tr("power.subtitle").to_string()
+                        };
+                        row_defs.push((
+                            "Turn Off — Shut down Windows cleanly".to_string(),
+                            "Power".to_string(),
+                            false,
+                            false,
+                            0,
+                            BarAction::RequestPowerAction(PowerAction::Shutdown),
+                        ));
+                        row_defs.push((
+                            "Restart — Reboot Windows cleanly".to_string(),
+                            "Reboot".to_string(),
+                            false,
+                            false,
+                            0,
+                            BarAction::RequestPowerAction(PowerAction::Restart),
+                        ));
+                        row_defs.push((
+                            "Hibernate — Save RAM to disk & power off".to_string(),
+                            hib_badge.to_string(),
+                            false,
+                            false,
+                            0,
+                            BarAction::RequestPowerAction(PowerAction::Hibernate),
+                        ));
+                        row_defs.push((
+                            if let Some(t) = self.format_shutdown_timer() {
+                                format!("Shutdown Timer active · {t}")
+                            } else {
+                                format!("Custom Turn Off Timer: {custom_mins} min")
+                            },
+                            if self.shutdown_timer_secs.is_some() {
+                                "CANCEL".to_string()
+                            } else {
+                                format!("{custom_mins}m")
+                            },
+                            self.shutdown_timer_secs.is_some(),
+                            false,
+                            if self.shutdown_timer_secs.is_some() { 2 } else { 0 },
+                            if self.shutdown_timer_secs.is_some() {
+                                BarAction::CancelShutdownTimer
+                            } else {
+                                BarAction::StartCustomShutdownTimer
+                            },
+                        ));
+                        let timer_row_btn = if self.shutdown_timer_secs.is_some() {
+                            (
+                                "Cancel Timer".to_string(),
+                                "Stop countdown".to_string(),
+                                ButtonIcon::Close,
+                                true,
+                                BarAction::CancelShutdownTimer,
+                            )
+                        } else {
+                            (
+                                format!("Start {custom_mins}m Off"),
+                                "Custom timer".to_string(),
+                                ButtonIcon::Power,
+                                false,
+                                BarAction::StartCustomShutdownTimer,
+                            )
+                        };
+                        button_defs = vec![
+                            (
+                                tr.tr("power.off").to_string(),
+                                tr.tr("power.off_sub").to_string(),
+                                ButtonIcon::Power,
+                                false,
+                                BarAction::RequestPowerAction(PowerAction::Shutdown),
+                            ),
+                            (
+                                tr.tr("power.restart").to_string(),
+                                tr.tr("power.restart_sub").to_string(),
+                                ButtonIcon::Restart,
+                                false,
+                                BarAction::RequestPowerAction(PowerAction::Restart),
+                            ),
+                            (
+                                tr.tr("power.hibernate").to_string(),
+                                tr.tr("power.hibernate_sub").to_string(),
+                                ButtonIcon::Hibernate,
+                                false,
+                                BarAction::RequestPowerAction(PowerAction::Hibernate),
+                            ),
+                            timer_row_btn,
+                            (
+                                "15m Off".to_string(),
+                                tr.tr("power.preset_sub").to_string(),
+                                ButtonIcon::None,
+                                false,
+                                BarAction::SetShutdownTimer(15 * 60),
+                            ),
+                            (
+                                "30m Off".to_string(),
+                                tr.tr("power.preset_sub").to_string(),
+                                ButtonIcon::None,
+                                false,
+                                BarAction::SetShutdownTimer(30 * 60),
+                            ),
+                            (
+                                "-5m / +5m".to_string(),
+                                format!("{custom_mins} min"),
+                                ButtonIcon::None,
+                                false,
+                                BarAction::AdjustCustomShutdown(5),
+                            ),
+                            (
+                                String::new(),
+                                String::new(),
+                                ButtonIcon::Back,
+                                true,
+                                BarAction::OpenTraySubview(TraySubview::Overview),
+                            ),
+                        ];
+                    }
+                }
+                TraySubview::Profile => {
+                    let current_name = if !config.profile.name.trim().is_empty() {
+                        config.profile.name.trim()
+                    } else if !snapshot.user_name.is_empty() {
+                        snapshot.user_name.as_str()
+                    } else {
+                        "User"
+                    };
+                    title = tr.tr("profile.title").to_string();
+                    subtitle = format!("Shown as '{current_name}' · Custom picture & name");
+                    header_avatar = snapshot.user_avatar.clone();
+                    search_query = Some(self.profile_name_input.clone());
+                    row_top_y = spec.rect.y + 106.0;
+                    row_defs.push((
+                        format!("Display name: {current_name}"),
+                        "Active".to_string(),
+                        true,
+                        false,
+                        0,
+                        BarAction::Noop,
+                    ));
+                    row_defs.push((
+                        if snapshot.user_avatar.is_some() {
+                            "Custom picture loaded".to_string()
+                        } else {
+                            "No custom picture set yet".to_string()
+                        },
+                        if snapshot.user_avatar.is_some() {
+                            "Custom"
+                        } else {
+                            "Default"
+                        }
+                        .to_string(),
+                        false,
+                        false,
+                        0,
+                        BarAction::PickProfileAvatar,
+                    ));
+                    row_defs.push((
+                        format!(
+                            "Visi Side Companion: {}",
+                            if config.companion.enabled { "On" } else { "Off" }
+                        ),
+                        "Toggle".to_string(),
+                        config.companion.enabled,
+                        false,
+                        0,
+                        BarAction::ToggleCompanion,
+                    ));
+                    button_defs = vec![
+                        (
+                            "Save Name".to_string(),
+                            "Enter".to_string(),
+                            ButtonIcon::Send,
+                            !self.profile_name_input.trim().is_empty(),
+                            BarAction::SaveProfileName,
+                        ),
+                        (
+                            "Choose Picture".to_string(),
+                            "PNG / JPG / WebP".to_string(),
+                            ButtonIcon::Spark,
+                            false,
+                            BarAction::PickProfileAvatar,
+                        ),
+                        (
+                            "Clear Picture".to_string(),
+                            "Reset avatar".to_string(),
+                            ButtonIcon::Close,
+                            false,
+                            BarAction::ClearProfileAvatar,
+                        ),
+                        (
+                            format!("Visi: {}", if config.companion.enabled { "ON" } else { "OFF" }),
+                            "Optional toggle".to_string(),
+                            ButtonIcon::None,
+                            config.companion.enabled,
+                            BarAction::ToggleCompanion,
+                        ),
+                        (
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Back,
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::Overview),
+                        ),
+                        (
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                }
             },
             OpenPanel::AllApps => {
-                const PER_PAGE: usize = 12;
+                const COLS: usize = 4;
+                const VIS_ROWS: usize = 3;
                 let pad = 16.0_f32;
                 let inner_w = (spec.rect.w - pad * 2.0).max(160.0);
                 let gap = 10.0_f32;
-                title = "All Apps (A–Z)".to_string();
+                title = tr.tr("allapps.title").to_string();
                 search_query = Some(self.apps_filter.clone());
 
                 let q = self.apps_filter.trim().to_ascii_lowercase();
@@ -1832,12 +2703,14 @@ impl BarController {
                 });
 
                 let total_items = filtered.len();
-                let total_pages = total_items.div_ceil(PER_PAGE).max(1);
-                let page = self.apps_page.min(total_pages - 1);
+                let total_rows = total_items.div_ceil(COLS).max(1);
+                let max_scroll = total_rows.saturating_sub(VIS_ROWS);
+                let scroll_row = self.apps_scroll_row.min(max_scroll);
+                let end_row = (scroll_row + VIS_ROWS).min(total_rows);
                 let page_slice: Vec<&InstalledApp> = filtered
                     .into_iter()
-                    .skip(page * PER_PAGE)
-                    .take(PER_PAGE)
+                    .skip(scroll_row * COLS)
+                    .take(COLS * VIS_ROWS)
                     .collect();
 
                 let first_letter = |name: &str| -> char {
@@ -1858,18 +2731,22 @@ impl BarController {
                     } else {
                         format!("{lo}–{hi}")
                     };
-                    format!(
-                        "{total_items} installed apps · A–Z · Page {}/{total_pages} ({range})",
-                        page + 1
-                    )
+                    if max_scroll > 0 {
+                        format!(
+                            "{total_items} installed apps · A–Z ({range}) · Rows {}–{}/{total_rows}",
+                            scroll_row + 1,
+                            end_row
+                        )
+                    } else {
+                        format!("{total_items} installed apps · A–Z ({range})")
+                    }
                 };
 
-                let cols = 4usize;
-                let tile_w = ((inner_w - gap * (cols - 1) as f32) / cols as f32).max(80.0);
+                let tile_w = ((inner_w - gap * (COLS - 1) as f32) / COLS as f32).max(80.0);
                 let tile_h = 90.0_f32;
                 for (idx, app) in page_slice.into_iter().enumerate() {
-                    let col = idx % cols;
-                    let row = idx / cols;
+                    let col = idx % COLS;
+                    let row = idx / COLS;
                     let tx = spec.rect.x + pad + col as f32 * (tile_w + gap);
                     let ty = spec.rect.y + 114.0 + row as f32 * (tile_h + gap);
                     let letter = first_letter(&app.name);
@@ -1894,6 +2771,14 @@ impl BarController {
                         action,
                     });
                 }
+                scrollbar = make_scrollbar(
+                    spec.rect,
+                    spec.rect.y + 114.0,
+                    290.0,
+                    scroll_row,
+                    VIS_ROWS,
+                    total_rows,
+                );
 
                 let mid_btn = if !self.apps_filter.is_empty() {
                     (
@@ -1917,14 +2802,14 @@ impl BarController {
                         String::new(),
                         String::new(),
                         ButtonIcon::PagePrev,
-                        page > 0,
+                        scroll_row > 0,
                         BarAction::AppsPrevPage,
                     ),
                     (
                         String::new(),
                         String::new(),
                         ButtonIcon::PageNext,
-                        page + 1 < total_pages,
+                        scroll_row < max_scroll,
                         BarAction::AppsNextPage,
                     ),
                     mid_btn,
@@ -1958,7 +2843,7 @@ impl BarController {
                 ];
             }
             OpenPanel::AiChat => {
-                title = "Qwen3 Live Chat".to_string();
+                title = tr.tr("ai.title").to_string();
                 subtitle = if snapshot.ai_busy {
                     "Qwen3-1.7B thinking locally (127.0.0.1 loopback)…".to_string()
                 } else if snapshot.ai_ready {
@@ -1993,9 +2878,22 @@ impl BarController {
                     } else {
                         8
                     };
-                    for (line, badge, is_user) in wrap_chat_lines(&snapshot.ai_chat_messages, 66, max_rows) {
+                    let all_lines = wrap_chat_lines(&snapshot.ai_chat_messages, 66);
+                    let total_lines = all_lines.len();
+                    let clamped_scroll = self.chat_scroll.min(total_lines.saturating_sub(max_rows));
+                    let end = total_lines.saturating_sub(clamped_scroll);
+                    let start = end.saturating_sub(max_rows);
+                    for (line, badge, is_user) in all_lines.into_iter().skip(start).take(end - start) {
                         row_defs.push((line, badge, is_user, false, 0, BarAction::Noop));
                     }
+                    scrollbar = make_scrollbar(
+                        spec.rect,
+                        row_top_y,
+                        max_rows as f32 * 34.0 - 4.0,
+                        start,
+                        max_rows,
+                        total_lines,
+                    );
                 }
                 if let Some(pending) = &snapshot.ai_pending_action {
                     row_defs.push((
@@ -2261,14 +3159,52 @@ impl BarController {
             spec,
             title,
             subtitle,
+            rtl,
+            header_avatar,
             search_query,
             sparklines,
             stats,
             rows,
             tiles,
             buttons,
+            scrollbar,
         }
     }
+}
+
+fn make_scrollbar(
+    panel_rect: Rect,
+    start_y: f32,
+    height: f32,
+    offset: usize,
+    visible: usize,
+    total: usize,
+) -> Option<PanelScrollbar> {
+    if total <= visible || visible == 0 || height < 24.0 {
+        return None;
+    }
+    let track = Rect::new(panel_rect.right() - 10.5, start_y, 5.0, height);
+    let thumb_ratio = (visible as f32 / total as f32).clamp(0.12, 1.0);
+    let max_offset = total.saturating_sub(visible);
+    let offset_ratio = if max_offset == 0 {
+        0.0
+    } else {
+        (offset as f32 / max_offset as f32).clamp(0.0, 1.0)
+    };
+    Some(PanelScrollbar {
+        track,
+        thumb_ratio,
+        offset_ratio,
+    })
+}
+
+fn scrollbar_hit_permille(sb: &PanelScrollbar, pt: Point) -> Option<u16> {
+    let hit = Rect::new(sb.track.x - 5.0, sb.track.y, sb.track.w + 10.0, sb.track.h);
+    if !hit.contains_point(pt) {
+        return None;
+    }
+    let ratio = ((pt.y - sb.track.y) / sb.track.h.max(1.0)).clamp(0.0, 1.0);
+    Some((ratio * 1000.0).round() as u16)
 }
 
 fn layout_panel_rows(
@@ -2456,11 +3392,7 @@ fn truncate_label(s: &str, max_chars: usize) -> String {
     format!("{prefix}…")
 }
 
-fn wrap_chat_lines(
-    messages: &[(bool, String)],
-    max_chars: usize,
-    max_rows: usize,
-) -> Vec<(String, String, bool)> {
+fn wrap_chat_lines(messages: &[(bool, String)], max_chars: usize) -> Vec<(String, String, bool)> {
     let mut lines = Vec::new();
     for (is_user, text) in messages {
         let mut current = String::new();
@@ -2494,11 +3426,7 @@ fn wrap_chat_lines(
             lines.push((current, badge.to_string(), *is_user));
         }
     }
-    if lines.len() > max_rows {
-        lines.split_off(lines.len() - max_rows)
-    } else {
-        lines
-    }
+    lines
 }
 
 fn island_primary_action(kind: BarIslandKind) -> BarAction {
@@ -2511,6 +3439,7 @@ fn island_primary_action(kind: BarIslandKind) -> BarAction {
         BarIslandKind::Weather => BarAction::TogglePanel(OpenPanel::WeatherCard),
         BarIslandKind::SystemStats => BarAction::TogglePanel(OpenPanel::SystemMonitor),
         BarIslandKind::QuickSettings => BarAction::TogglePanel(OpenPanel::QuickSettings),
+        BarIslandKind::Lang => BarAction::CycleLocale,
         BarIslandKind::Clock => BarAction::TogglePanel(OpenPanel::ClockCalendar),
         BarIslandKind::MoState => BarAction::TogglePanel(OpenPanel::MoState),
     }
@@ -2526,6 +3455,7 @@ fn panel_for_island(kind: BarIslandKind) -> Option<OpenPanel> {
         BarIslandKind::Weather => Some(OpenPanel::WeatherCard),
         BarIslandKind::SystemStats => Some(OpenPanel::SystemMonitor),
         BarIslandKind::QuickSettings => Some(OpenPanel::QuickSettings),
+        BarIslandKind::Lang => None,
         BarIslandKind::Clock => Some(OpenPanel::ClockCalendar),
         BarIslandKind::MoState => Some(OpenPanel::MoState),
     }
@@ -2659,11 +3589,16 @@ mod tests {
     #[test]
     fn quick_settings_cycles_layout_and_toggles_theme() {
         let mut cfg = Config::default();
+        assert_eq!(cfg.bar.layout, BarLayout::Continuous);
         let mut ctrl = BarController::new();
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleBarLayout));
+        assert_eq!(cfg.bar.layout, BarLayout::FloatingIslands);
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleBarLayout));
         assert_eq!(cfg.bar.layout, BarLayout::FullWidth);
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleBarLayout));
         assert_eq!(cfg.bar.layout, BarLayout::LeftAligned);
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleBarLayout));
+        assert_eq!(cfg.bar.layout, BarLayout::Continuous);
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleTheme));
         assert_eq!(cfg.theme, ThemeMode::Light);
     }
@@ -2759,17 +3694,17 @@ mod tests {
         assert_eq!(hit.1, BarAction::ExpandFromOrb);
         assert!(ctrl.apply_local_action(&mut cfg, &hit.1));
         let expanded_scene = ctrl.build_scene(&cfg, &m, &snap);
-        assert_eq!(expanded_scene.islands.len(), 9);
+        assert_eq!(expanded_scene.islands.len(), 10);
 
         // No window open (Desktop) -> MoState™ reappears cleanly at top center.
         snap.has_open_app = false;
         ctrl.sync_window_activity(&snap);
         let desktop_scene = ctrl.build_scene(&cfg, &m, &snap);
-        assert_eq!(desktop_scene.islands.len(), 10);
+        assert_eq!(desktop_scene.islands.len(), 11);
 
         // Option toggle disables MoState™ even on Desktop.
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleMoState));
-        assert_eq!(ctrl.build_scene(&cfg, &m, &snap).islands.len(), 9);
+        assert_eq!(ctrl.build_scene(&cfg, &m, &snap).islands.len(), 10);
     }
 
     #[test]
@@ -3001,13 +3936,14 @@ mod tests {
         assert_eq!(p1.buttons[1].icon, ButtonIcon::PageNext);
         assert_eq!(p1.buttons[3].icon, ButtonIcon::Close);
 
-        // Page 2 shows remaining 2 apps (Y, Z).
+        // Next scrolls smoothly by 3 rows, clamped to max_scroll = 1 (showing rows 2–4: Q..Z, 10 tiles).
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::AppsNextPage));
         let page2 = ctrl.build_scene(&cfg, &m, &snap);
         let p2 = page2.panel.as_ref().unwrap();
-        assert_eq!(p2.tiles.len(), 2);
-        assert!(p2.tiles[0].title.starts_with("Y "));
-        assert!(p2.tiles[1].title.starts_with("Z "));
+        assert!(p2.scrollbar.is_some());
+        assert_eq!(p2.tiles.len(), 10);
+        assert!(p2.tiles[0].title.starts_with("Q "));
+        assert!(p2.tiles[9].title.starts_with("Z "));
 
         // Typing filters immediately and resets to page 0.
         assert!(ctrl.on_char('z'));
@@ -3016,5 +3952,288 @@ mod tests {
         assert_eq!(pf.tiles.len(), 1);
         assert!(pf.tiles[0].title.starts_with("Z "));
         assert_eq!(pf.buttons[2].action, BarAction::ClearAppsFilter);
+    }
+
+    #[test]
+    fn power_controls_arm_and_confirm_shutdown_restart_hibernate() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.hibernate_supported = true;
+        let mut ctrl = BarController::new();
+
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::StartHub));
+        let start_scene = ctrl.build_scene(&cfg, &m, &snap);
+        let spanel = start_scene.panel.as_ref().expect("start hub open");
+        assert_eq!(spanel.buttons.len(), 5);
+        assert_eq!(spanel.buttons[2].icon, ButtonIcon::Power);
+        assert_eq!(spanel.buttons[3].icon, ButtonIcon::Restart);
+        assert_eq!(spanel.buttons[4].icon, ButtonIcon::Hibernate);
+
+        // Arm Hibernate via Start Hub button -> opens Quick Settings Power subview with confirm guard.
+        assert!(ctrl.apply_local_action(&mut cfg, &spanel.buttons[4].action));
+        let armed_scene = ctrl.build_scene(&cfg, &m, &snap);
+        let ppanel = armed_scene.panel.as_ref().expect("power subview open");
+        assert_eq!(ppanel.title, "Power Options");
+        assert_eq!(
+            ppanel.buttons[0].action,
+            BarAction::ConfirmPowerAction(PowerAction::Hibernate)
+        );
+        assert_eq!(ppanel.buttons[1].action, BarAction::CancelPowerAction);
+
+        // Cancelling disarms cleanly without leaving Power Options.
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CancelPowerAction));
+        assert_eq!(ctrl.pending_power_action, None);
+
+        // Custom shutdown timer counts down and fires cleanly when reaching zero.
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::SetShutdownTimer(2)));
+        assert_eq!(ctrl.format_shutdown_timer().as_deref(), Some("Off 00:02"));
+        assert!(!ctrl.tick_shutdown_timer());
+        assert!(ctrl.tick_shutdown_timer());
+        assert_eq!(ctrl.shutdown_timer_secs, None);
+
+        // Visi companion is enabled by default and can be toggled off anytime.
+        assert!(ctrl.build_scene(&cfg, &m, &snap).companion.is_some());
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleCompanion));
+        assert!(!cfg.companion.enabled);
+        assert!(ctrl.build_scene(&cfg, &m, &snap).companion.is_none());
+    }
+
+    #[test]
+    fn mini_lang_button_cycles_en_fr_ar_with_rtl_support() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let snap = sample_snapshot();
+        let mut ctrl = BarController::new();
+
+        let en_scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert!(en_scene.bar_shell.is_some());
+        let lang_card = en_scene
+            .islands
+            .iter()
+            .find(|i| i.kind == BarIslandKind::Lang)
+            .expect("mini EN/FR/AR button present on bar");
+        assert_eq!(lang_card.primary_text, "EN");
+        assert_eq!(lang_card.action, BarAction::CycleLocale);
+
+        // Click once -> French (FR).
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleLocale));
+        assert_eq!(cfg.locale, "fr");
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::QuickSettings));
+        let fr_scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert_eq!(
+            fr_scene
+                .islands
+                .iter()
+                .find(|i| i.kind == BarIslandKind::Lang)
+                .unwrap()
+                .primary_text,
+            "FR"
+        );
+        let fr_panel = fr_scene.panel.unwrap();
+        assert!(!fr_panel.rtl);
+        assert_eq!(fr_panel.title, "Zone système & Réglages");
+        assert!(fr_panel.subtitle.contains("applis ouvertes"));
+
+        // Click again -> Arabic (AR, RTL enabled!).
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleLocale));
+        assert_eq!(cfg.locale, "ar");
+        let ar_scene = ctrl.build_scene(&cfg, &m, &snap);
+        assert_eq!(
+            ar_scene
+                .islands
+                .iter()
+                .find(|i| i.kind == BarIslandKind::Lang)
+                .unwrap()
+                .primary_text,
+            "AR"
+        );
+        let ar_panel = ar_scene.panel.unwrap();
+        assert!(ar_panel.rtl);
+        assert_eq!(ar_panel.title, "الإعدادات السريعة");
+
+        // Click third time -> back to EN.
+        assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleLocale));
+        assert_eq!(cfg.locale, "en");
+    }
+
+    #[test]
+    fn mouse_wheel_and_scrollbar_scroll_all_scrollable_panels() {
+        let mut cfg = Config::default();
+        let m = sample_monitor();
+        let mut snap = sample_snapshot();
+        snap.explorer_path = r"C:\Demo".to_string();
+        snap.explorer_entries = (0..20)
+            .map(|i| FileEntry {
+                path: std::path::PathBuf::from(format!(r"C:\Demo\file_{i:02}.txt")),
+                name: format!("file_{i:02}.txt"),
+                is_dir: false,
+                size_bytes: 1024,
+                modified_unix: 0,
+                hidden: false,
+            })
+            .collect();
+        snap.installed_apps = (0..20)
+            .map(|i| InstalledApp {
+                name: format!("App {i:02}"),
+                launch_target: format!(r"shell:AppsFolder\App.{i:02}!App"),
+                source: "Windows".to_string(),
+            })
+            .collect();
+        snap.ai_chat_messages = (0..16)
+            .map(|i| (i % 2 == 0, format!("Message line #{i:02}")))
+            .collect();
+        snap.top_processes = (0..10)
+            .map(|i| {
+                (
+                    ProcessSample {
+                        pid: 1000 + i as u32,
+                        parent_pid: 1,
+                        name: format!("proc_{i:02}.exe"),
+                        cpu_percent: 1.0,
+                        memory_bytes: (100 - i as u64) * 1_048_576,
+                        disk_bps: 0,
+                        gpu_percent: 0.0,
+                        network_bps: 0,
+                        elevated: false,
+                        exe_path: None,
+                    },
+                    false,
+                )
+            })
+            .collect();
+        snap.top_process_alerts = (0..10).map(|i| (0, format!("S{i:02}"))).collect();
+        snap.startup_items = (0..10)
+            .map(|i| (format!("Boot_{i:02}"), "Optional".to_string(), 2, false))
+            .collect();
+        snap.wifi_networks = (0..10)
+            .map(|i| (format!("WiFi_{i:02}"), "75%".to_string(), i == 0))
+            .collect();
+        snap.bt_devices = (0..10)
+            .map(|i| (format!("BT_{i:02}"), "Paired".to_string(), i == 0))
+            .collect();
+        snap.windows = (0..5)
+            .map(|i| WindowSummary {
+                id: 10 + i as u64,
+                pid: 500 + i as u32,
+                title: format!("Window_{i:02}"),
+                app_id: "app".to_string(),
+                monitor_id: "DISPLAY1".to_string(),
+                minimized: false,
+                elevated: false,
+                exe_path: None,
+            })
+            .collect();
+        snap.search_results = (0..10)
+            .map(|i| SearchItem {
+                id: format!("item:{i:02}"),
+                title: format!("Result_{i:02}"),
+                subtitle: "App".to_string(),
+                category: velvet_core::models::SearchCategory::App,
+                score: 100 - i as u32,
+            })
+            .collect();
+
+        let mut ctrl = BarController::new();
+
+        // Explorer: 20 files = 5 rows -> wheel down shifts by 4 items, clamps at row 2, scrollbar click jumps to bottom.
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::ExplorerPanel));
+        assert_eq!(
+            ctrl.build_scene(&cfg, &m, &snap).panel.unwrap().tiles[0].title,
+            "file_00.txt"
+        );
+        assert!(ctrl.on_scroll(-1, &snap));
+        let ex1 = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert!(ex1.scrollbar.is_some());
+        assert_eq!(ex1.tiles[0].title, "file_04.txt");
+        assert!(ctrl.on_scroll_to(1000, &snap));
+        let ex_bot = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert_eq!(ex_bot.tiles[0].title, "file_08.txt");
+        assert!(!ctrl.on_scroll(-1, &snap));
+        let sb = ex_bot.scrollbar.unwrap();
+        let sb_hit = ctrl
+            .build_scene(&cfg, &m, &snap)
+            .hit_test(Point::new(sb.track.center().x, sb.track.y + 1.0))
+            .expect("scrollbar hit");
+        assert!(matches!(sb_hit.1, BarAction::ScrollPanelTo(_)));
+        assert!(ctrl.on_scroll(2, &snap));
+        assert_eq!(
+            ctrl.build_scene(&cfg, &m, &snap).panel.unwrap().tiles[0].title,
+            "file_00.txt"
+        );
+
+        // All Apps: 20 apps -> wheel down shifts by 4 items with scrollbar visible.
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::AllApps));
+        assert!(ctrl.on_scroll(-1, &snap));
+        let aa = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert!(aa.scrollbar.is_some());
+        assert_eq!(aa.tiles[0].title, "App 04");
+
+        // AI Chat: wheel up reveals older history and moves thumb up from bottom; wheel down returns to latest.
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::AiChat));
+        let ch0 = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert_eq!(ch0.rows.last().unwrap().title, "Message line #15");
+        let off_bot = ch0.scrollbar.unwrap().offset_ratio;
+        assert!(ctrl.on_scroll(2, &snap));
+        let ch1 = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert!(ch1.scrollbar.unwrap().offset_ratio < off_bot);
+        assert_eq!(ch1.rows.last().unwrap().title, "Message line #11");
+        assert!(ctrl.on_scroll(-2, &snap));
+        assert_eq!(
+            ctrl.build_scene(&cfg, &m, &snap)
+                .panel
+                .unwrap()
+                .rows
+                .last()
+                .unwrap()
+                .title,
+            "Message line #15"
+        );
+
+        // System Intelligence Center: processes (with aligned alert badge) & startup view scroll cleanly.
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::SystemMonitor));
+        assert!(ctrl.on_scroll(-2, &snap));
+        let tm = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert!(tm.scrollbar.is_some());
+        assert!(tm.rows[0].title.starts_with("proc_02.exe"));
+        assert!(tm.rows[0].badge.starts_with("S02"));
+        ctrl.apply_local_action(&mut cfg, &BarAction::ToggleTaskMgrView);
+        assert!(ctrl.on_scroll(-2, &snap));
+        assert_eq!(
+            ctrl.build_scene(&cfg, &m, &snap).panel.unwrap().rows[0].title,
+            "Boot_02"
+        );
+
+        // Quick Settings: Overview windows, Wi-Fi & Bluetooth all scroll with scrollbar metadata.
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::QuickSettings));
+        assert!(ctrl.on_scroll(-1, &snap));
+        assert_eq!(
+            ctrl.build_scene(&cfg, &m, &snap).panel.unwrap().rows[0].title,
+            "Window_01"
+        );
+        ctrl.apply_local_action(&mut cfg, &BarAction::OpenTraySubview(TraySubview::Wifi));
+        assert!(ctrl.on_scroll(-2, &snap));
+        let wf = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert!(wf.scrollbar.is_some());
+        assert_eq!(wf.rows[0].title, "WiFi_02");
+        ctrl.apply_local_action(&mut cfg, &BarAction::OpenTraySubview(TraySubview::Bluetooth));
+        assert!(ctrl.on_scroll(-2, &snap));
+        let bt = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert!(bt.scrollbar.is_some());
+        assert_eq!(bt.rows[0].title, "BT_02");
+
+        // StartHub: wheel scroll + arrow navigation auto-scrolls the visible 5-item window.
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::StartHub));
+        for _ in 0..6 {
+            assert!(ctrl.on_arrow(true, snap.search_results.len()));
+        }
+        let sh = ctrl.build_scene(&cfg, &m, &snap).panel.unwrap();
+        assert!(sh.scrollbar.is_some());
+        assert_eq!(sh.rows.last().unwrap().title, "Result_06");
+        assert!(ctrl.on_scroll(2, &snap));
+        assert_eq!(
+            ctrl.build_scene(&cfg, &m, &snap).panel.unwrap().rows[0].title,
+            "Result_00"
+        );
     }
 }
