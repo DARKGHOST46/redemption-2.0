@@ -88,7 +88,7 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
   <tr>
     <td width="50%" align="center">
       <img src="docs/assets/preview-tray.png" alt="System Tray and Quick Settings" /><br />
-      <sub><strong>System Tray &amp; Quick Settings</strong> — solid Matte Obsidian panel (zero glass), balanced Wi-Fi &amp; Bluetooth bar pair, running apps, <strong>MoState™</strong>, <strong>Power</strong>, and <strong>Replace Taskbar</strong>.</sub>
+      <sub><strong>System Tray &amp; Quick Settings</strong> — solid Matte Obsidian panel (dark mode enforced, zero glass), balanced Wi-Fi &amp; Bluetooth bar pair, running apps, <strong>MoState™</strong>, <strong>Power</strong>, and <strong>Replace Taskbar</strong>.</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/preview-wifi.png" alt="Inline Wi-Fi Mini Flyout" /><br />

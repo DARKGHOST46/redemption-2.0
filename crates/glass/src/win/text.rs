@@ -1614,56 +1614,49 @@ fn draw_visi_companion(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, rect: R
 
 fn surface_resting(palette: &GlassPalette) -> Rgba {
     match palette.mode {
-        ThemeMode::Dark => Rgba::new(0.086, 0.106, 0.149, 1.0), // #161B26
-        ThemeMode::Light => Rgba::new(0.906, 0.925, 0.953, 1.0), // #E7ECF3
+        ThemeMode::Dark | ThemeMode::Light => Rgba::new(0.086, 0.106, 0.149, 1.0), // #161B26
         ThemeMode::HighContrast => Rgba::new(0.0, 0.0, 0.0, 1.0),
     }
 }
 
 fn surface_hover(palette: &GlassPalette) -> Rgba {
     match palette.mode {
-        ThemeMode::Dark => Rgba::new(0.118, 0.149, 0.212, 1.0), // #1E2636
-        ThemeMode::Light => Rgba::new(0.863, 0.894, 0.941, 1.0), // #DCE4F0
+        ThemeMode::Dark | ThemeMode::Light => Rgba::new(0.118, 0.149, 0.212, 1.0), // #1E2636
         ThemeMode::HighContrast => Rgba::new(0.10, 0.10, 0.10, 1.0),
     }
 }
 
 fn surface_active(palette: &GlassPalette) -> Rgba {
     match palette.mode {
-        ThemeMode::Dark => Rgba::new(0.051, 0.145, 0.259, 1.0), // #0D2542
-        ThemeMode::Light => Rgba::new(0.831, 0.910, 0.980, 1.0), // #D4E8FA
+        ThemeMode::Dark | ThemeMode::Light => Rgba::new(0.051, 0.145, 0.259, 1.0), // #0D2542
         ThemeMode::HighContrast => Rgba::new(0.0, 0.0, 0.0, 1.0),
     }
 }
 
 fn surface_pressed(palette: &GlassPalette) -> Rgba {
     match palette.mode {
-        ThemeMode::Dark => Rgba::new(0.067, 0.196, 0.353, 1.0), // #11325A
-        ThemeMode::Light => Rgba::new(0.761, 0.867, 0.969, 1.0), // #C2DDF7
+        ThemeMode::Dark | ThemeMode::Light => Rgba::new(0.067, 0.196, 0.353, 1.0), // #11325A
         ThemeMode::HighContrast => Rgba::new(0.18, 0.18, 0.0, 1.0),
     }
 }
 
 fn surface_border(palette: &GlassPalette) -> Rgba {
     match palette.mode {
-        ThemeMode::Dark => Rgba::new(0.149, 0.188, 0.267, 1.0), // #263044
-        ThemeMode::Light => Rgba::new(0.796, 0.835, 0.882, 1.0), // #CBD5E1
+        ThemeMode::Dark | ThemeMode::Light => Rgba::new(0.149, 0.188, 0.267, 1.0), // #263044
         ThemeMode::HighContrast => palette.fg_primary,
     }
 }
 
 fn surface_active_border(palette: &GlassPalette) -> Rgba {
     match palette.mode {
-        ThemeMode::Dark => Rgba::new(0.220, 0.741, 0.973, 0.92), // #38BDF8
-        ThemeMode::Light => Rgba::new(0.0, 0.471, 0.831, 0.95),  // #0078D4
+        ThemeMode::Dark | ThemeMode::Light => Rgba::new(0.220, 0.741, 0.973, 0.92), // #38BDF8
         ThemeMode::HighContrast => palette.accent,
     }
 }
 
 fn surface_hover_border(palette: &GlassPalette) -> Rgba {
     match palette.mode {
-        ThemeMode::Dark => Rgba::new(0.220, 0.741, 0.973, 0.55), // #38BDF8 @ 55%
-        ThemeMode::Light => Rgba::new(0.0, 0.471, 0.831, 0.65),
+        ThemeMode::Dark | ThemeMode::Light => Rgba::new(0.220, 0.741, 0.973, 0.55), // #38BDF8 @ 55%
         ThemeMode::HighContrast => palette.accent,
     }
 }

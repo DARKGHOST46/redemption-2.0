@@ -187,13 +187,12 @@ pub fn paint_solid_azure_bar(
     if rect.w <= 0.0 || rect.h <= 0.0 {
         return Ok(());
     }
-    let is_light = palette.mode == ThemeMode::Light;
     let is_hc = palette.mode == ThemeMode::HighContrast;
 
-    // Subtle crisp elevation shadow (no heavy glass glow).
+    // Subtle crisp elevation shadow (no heavy glass glow). Dark Matte Obsidian enforced (light mode removed).
     if !is_hc {
         let reach = 14.0_f32;
-        let strength = if is_light { 0.16 } else { 0.42 };
+        let strength = 0.42;
         let shadow = render_squircle_shadow_rgba(spec, reach, strength);
         let mut bgra = shadow.pixels_rgba;
         for px in bgra.as_chunks_mut::<4>().0 {
@@ -239,11 +238,9 @@ pub fn paint_solid_azure_bar(
         }
     }
 
-    // Solid opaque Matte Obsidian fill (#0F1117) or clean light matte (#F4F6F9).
+    // Solid opaque Matte Obsidian fill (#0F1117); HighContrast preserved for accessibility.
     let fill_color = if is_hc {
         Rgba::new(0.0, 0.0, 0.0, 1.0)
-    } else if is_light {
-        Rgba::new(0.957, 0.965, 0.976, 1.0)
     } else {
         Rgba::new(0.059, 0.067, 0.090, 1.0)
     };
@@ -262,16 +259,8 @@ pub fn paint_solid_azure_bar(
             spec.clamped_smoothing(),
         );
         if let Ok(inner_geo) = build_squircle_geometry(factory, inner_spec)
-            && let Ok(inner_br) = unsafe {
-                dc.CreateSolidColorBrush(
-                    &d2d_color(if is_light {
-                        Rgba::new(1.0, 1.0, 1.0, 0.85)
-                    } else {
-                        Rgba::new(1.0, 1.0, 1.0, 0.06)
-                    }),
-                    None,
-                )
-            }
+            && let Ok(inner_br) =
+                unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(1.0, 1.0, 1.0, 0.06)), None) }
         {
             unsafe {
                 dc.DrawGeometry(&inner_geo, &inner_br, 1.0, None);

@@ -989,11 +989,9 @@ impl BarController {
                 true
             }
             BarAction::ToggleTheme => {
-                config.theme = match config.theme {
-                    ThemeMode::Dark => ThemeMode::Light,
-                    ThemeMode::Light | ThemeMode::HighContrast => ThemeMode::Dark,
-                };
-                true
+                let changed = config.theme != ThemeMode::Dark;
+                config.theme = ThemeMode::Dark;
+                changed
             }
             BarAction::CycleLocale => {
                 config.locale = velvet_core::i18n::cycle_locale(&config.locale).to_string();
@@ -2251,11 +2249,6 @@ impl BarController {
                         BarLayout::FullWidth => tr.tr("qs.layout_full"),
                         BarLayout::LeftAligned => tr.tr("qs.layout_left"),
                     };
-                    let theme_label = match config.theme {
-                        ThemeMode::Dark => tr.tr("qs.theme_dark"),
-                        ThemeMode::Light => tr.tr("qs.theme_light"),
-                        ThemeMode::HighContrast => tr.tr("qs.theme_contrast"),
-                    };
                     let autostart_mark = if snapshot.autostart_enabled { "✓" } else { "○" };
                     let replace_mark = if snapshot.taskbar_replaced { "✓" } else { "○" };
                     let autohide_mark = if config.bar.auto_hide { "✓" } else { "○" };
@@ -2338,13 +2331,6 @@ impl BarController {
                             ButtonIcon::None,
                             true,
                             BarAction::CycleBarLayout,
-                        ),
-                        (
-                            format!("{}: {theme_label}", tr.tr("qs.theme")),
-                            "Click to toggle".to_string(),
-                            ButtonIcon::None,
-                            config.theme == ThemeMode::Light,
-                            BarAction::ToggleTheme,
                         ),
                         (
                             format!("{}: {lang_name}", tr.tr("qs.lang")),
@@ -3897,8 +3883,21 @@ mod tests {
         assert_eq!(cfg.bar.layout, BarLayout::LeftAligned);
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::CycleBarLayout));
         assert_eq!(cfg.bar.layout, BarLayout::Continuous);
+        // Dark mode is enforced: ToggleTheme never switches to Light mode and coerces Light -> Dark.
+        assert!(!ctrl.apply_local_action(&mut cfg, &BarAction::ToggleTheme));
+        assert_eq!(cfg.theme, ThemeMode::Dark);
+        cfg.theme = ThemeMode::Light;
         assert!(ctrl.apply_local_action(&mut cfg, &BarAction::ToggleTheme));
-        assert_eq!(cfg.theme, ThemeMode::Light);
+        assert_eq!(cfg.theme, ThemeMode::Dark);
+        ctrl.apply_local_action(&mut cfg, &BarAction::TogglePanel(OpenPanel::QuickSettings));
+        let panel = ctrl
+            .build_scene(&cfg, &sample_monitor(), &sample_snapshot())
+            .panel
+            .expect("qs panel");
+        assert!(
+            panel.buttons.iter().all(|b| b.action != BarAction::ToggleTheme),
+            "light/theme toggle button must be removed from Quick Settings"
+        );
     }
 
     #[test]
@@ -3971,7 +3970,9 @@ mod tests {
     #[test]
     fn auto_hide_collapses_to_round_side_orb_when_app_open_and_expands_on_click() {
         let mut cfg = Config::default();
-        assert!(cfg.bar.auto_hide);
+        // Bar stays locked by default so Windows' reserved taskbar strip is never left empty.
+        assert!(!cfg.bar.auto_hide);
+        cfg.bar.auto_hide = true;
         let m = sample_monitor();
         let mut snap = sample_snapshot();
         snap.has_open_app = true;

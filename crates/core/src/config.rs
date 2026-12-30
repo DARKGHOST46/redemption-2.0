@@ -49,7 +49,7 @@ impl Default for BarConfig {
         Self {
             layout: BarLayout::Continuous,
             edge: Edge::Bottom,
-            auto_hide: true,
+            auto_hide: false,
             per_monitor: true,
             height: 46.0,
             margin: 10.0,

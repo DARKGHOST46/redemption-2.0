@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use velvet_core::bus::{IsolatedState, MessageBus, ModuleId};
-use velvet_core::color::GlassPalette;
+use velvet_core::color::{GlassPalette, ThemeMode};
 use velvet_core::config::Config;
 use velvet_core::models::{BarIslandKind, MediaSessionInfo, MediaSourceKind, SearchCategory};
 use velvet_core::squircle::{Rect, SquircleSpec};
@@ -174,10 +174,13 @@ fn data_dir() -> Option<PathBuf> {
 }
 
 fn load_user_config() -> Config {
-    let Some(dir) = data_dir() else {
-        return Config::default();
-    };
-    velvet_core::store::load_config(&dir.join("config.toml")).unwrap_or_default()
+    let mut cfg = data_dir()
+        .and_then(|dir| velvet_core::store::load_config(&dir.join("config.toml")).ok())
+        .unwrap_or_default();
+    if cfg.theme == ThemeMode::Light {
+        cfg.theme = ThemeMode::Dark;
+    }
+    cfg
 }
 
 fn save_user_config(cfg: &Config) {
@@ -2311,9 +2314,9 @@ fn execute_approved_bot_action(
             Err(e) => format!("Blocked: {e}"),
         },
         bot::BotAction::ToggleTheme => {
-            let _ = controller.apply_local_action(cfg, &BarAction::ToggleTheme);
+            cfg.theme = ThemeMode::Dark;
             save_user_config(cfg);
-            "Toggled Dark / Light theme.".to_string()
+            "Dark mode is enforced in Redemption 3.0 (light mode is disabled).".to_string()
         }
         bot::BotAction::OpenPanel { panel } => {
             let target = match panel.as_str() {

@@ -4,136 +4,148 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Redemption 3.0 — Solid Matte Obsidian &amp; Azure Rust Shell</title>
-  <meta name="description" content="A lightweight, Defender-safe Windows 11 liquid-glass shell in pure safe Rust with an independent deterministic watcher and optional local Qwen3-1.7B Q4_K_M explainer." />
+  <meta name="description" content="A lightweight, Defender-safe Windows 10/11 solid Matte Obsidian shell in pure safe Rust with reactive azure gradient outline, Hidden Tray Icons, Sound controls, desktop-icon-safe coexistence, and optional offline Qwen3-1.7B AI." />
   <link rel="icon" type="image/svg+xml" href="assets/redemption-logo.svg" />
   <style>
     :root {
-      --bg: #070a12;
-      --bg-2: #0f1524;
-      --glass: rgba(20, 27, 44, 0.56);
-      --glass-strong: rgba(24, 32, 52, 0.72);
-      --rim: rgba(255, 255, 255, 0.14);
-      --rim-top: rgba(255, 255, 255, 0.28);
-      --text: #f5f7ff;
-      --muted: #9ba7c2;
-      --ember: #ff6b1a;
-      --gold: #ffd45c;
-      --crimson: #e0293e;
-      --cyan: #57c7ff;
+      --bg: #080a0f;
+      --surface: #0f1117;
+      --card: #161b26;
+      --hover: #1e2636;
+      --active: #0d2542;
+      --border: #263044;
+      --azure-deep: #005a9e;
+      --azure: #0078d4;
+      --azure-sky: #38bdf8;
+      --azure-ice: #5cc8ff;
+      --text: #f5f7fa;
+      --muted: #9aa7bd;
       --ok: #3bd286;
-      --radius: 26px;
+      --radius: 22px;
     }
 
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Inter, sans-serif;
+      font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
       color: var(--text);
       background:
-        radial-gradient(900px 560px at 14% 8%, rgba(255, 107, 26, 0.18), transparent 62%),
-        radial-gradient(840px 540px at 88% 12%, rgba(87, 199, 255, 0.16), transparent 60%),
-        radial-gradient(900px 600px at 52% 96%, rgba(224, 41, 62, 0.14), transparent 64%),
-        linear-gradient(180deg, var(--bg) 0%, #090e1a 55%, #060910 100%);
+        radial-gradient(760px 420px at 50% -6%, rgba(0, 120, 212, 0.22), transparent 65%),
+        radial-gradient(640px 420px at 88% 18%, rgba(56, 189, 248, 0.08), transparent 60%),
+        var(--bg);
       min-height: 100vh;
       line-height: 1.55;
       overflow-x: hidden;
     }
 
     .wrap {
-      width: min(1140px, 92vw);
+      width: min(1120px, 92vw);
       margin: 0 auto;
     }
 
-    .glass {
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)) var(--glass);
-      border: 1px solid var(--rim);
-      border-top-color: var(--rim-top);
-      box-shadow:
-        0 24px 60px rgba(0, 0, 0, 0.50),
-        inset 0 1px 0 rgba(255, 255, 255, 0.22),
-        inset 0 -18px 34px rgba(0, 0, 0, 0.26);
-      backdrop-filter: blur(24px) saturate(165%);
-      -webkit-backdrop-filter: blur(24px) saturate(165%);
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
       border-radius: var(--radius);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+
+    .azure-ring {
+      position: relative;
+      border: 1.5px solid transparent;
+      background:
+        linear-gradient(var(--surface), var(--surface)) padding-box,
+        linear-gradient(120deg, var(--azure-deep), var(--azure), var(--azure-sky), var(--azure-ice), var(--azure-deep)) border-box;
     }
 
     header {
       position: sticky;
-      top: 16px;
+      top: 14px;
       z-index: 40;
       padding: 10px 18px;
-      margin: 18px auto 0;
+      margin: 16px auto 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 14px;
+      flex-wrap: wrap;
       border-radius: 999px;
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       text-decoration: none;
       color: var(--text);
       font-weight: 700;
       letter-spacing: -0.02em;
+      white-space: nowrap;
     }
+    .brand img { width: 32px; height: 32px; display: block; }
 
-    .brand img { width: 34px; height: 34px; display: block; }
+    nav {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    nav a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: color 0.16s ease;
+      white-space: nowrap;
+    }
+    nav a:hover { color: var(--text); }
 
-    .beta-btn {
+    .badge {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       padding: 5px 12px;
       border-radius: 999px;
-      font-size: 0.76rem;
+      font-size: 0.74rem;
       font-weight: 800;
       letter-spacing: 0.06em;
       text-transform: uppercase;
-      color: #1a1102;
+      color: var(--azure-ice);
+      background: var(--active);
+      border: 1px solid rgba(56, 189, 248, 0.55);
       text-decoration: none;
-      background: linear-gradient(135deg, #ffe066, #ff8f1f);
-      box-shadow: 0 0 18px rgba(255, 160, 40, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.65);
-      transition: transform 0.16s ease, box-shadow 0.16s ease;
     }
-    .beta-btn:hover { transform: translateY(-1px); box-shadow: 0 0 24px rgba(255, 160, 40, 0.56); }
-
-    nav { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
-    nav a {
-      color: var(--muted);
-      text-decoration: none;
-      font-size: 0.92rem;
-      font-weight: 500;
-      transition: color 0.16s ease;
-    }
-    nav a:hover { color: var(--text); }
+    .badge:hover { background: #11325a; color: #fff; }
 
     .hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
       text-align: center;
-      padding: 76px 0 42px;
+      padding: 68px 0 42px;
     }
 
     .hero-logo {
-      width: 96px;
-      height: 96px;
-      margin: 0 auto 22px;
-      filter: drop-shadow(0 18px 40px rgba(255, 107, 26, 0.35));
+      display: block;
+      width: 118px;
+      height: 118px;
+      margin: 0 auto 24px;
+      filter: drop-shadow(0 14px 36px rgba(0, 120, 212, 0.42));
     }
 
     .pill-tag {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 14px;
+      padding: 6px 15px;
       border-radius: 999px;
       font-size: 0.82rem;
       font-weight: 600;
-      color: var(--gold);
-      background: rgba(255, 107, 26, 0.14);
-      border: 1px solid rgba(255, 180, 90, 0.34);
+      color: var(--azure-ice);
+      background: var(--active);
+      border: 1px solid rgba(56, 189, 248, 0.42);
       margin-bottom: 18px;
     }
 
@@ -143,75 +155,91 @@
       border-radius: 50%;
       background: var(--ok);
       box-shadow: 0 0 10px var(--ok);
+      flex-shrink: 0;
     }
 
     h1 {
-      font-size: clamp(2.4rem, 5.2vw, 4.1rem);
-      line-height: 1.06;
+      font-size: clamp(2.4rem, 5.2vw, 4rem);
+      line-height: 1.07;
       letter-spacing: -0.035em;
       margin: 0 auto 18px;
-      max-width: 16ch;
-      background: linear-gradient(135deg, #ffffff 0%, #ffe6cc 48%, #8fd6ff 100%);
+      max-width: 17ch;
+      background: linear-gradient(135deg, #ffffff 0%, #dcebff 45%, #38bdf8 100%);
       -webkit-background-clip: text;
+      background-clip: text;
       -webkit-text-fill-color: transparent;
     }
 
     .lead {
-      font-size: clamp(1.02rem, 1.8vw, 1.2rem);
+      font-size: clamp(1rem, 1.7vw, 1.15rem);
       color: var(--muted);
-      max-width: 64ch;
-      margin: 0 auto 30px;
+      max-width: 62ch;
+      margin: 0 auto 28px;
+    }
+    .lead code {
+      color: var(--azure-ice);
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 0.92em;
     }
 
     .cta-row {
       display: flex;
       justify-content: center;
-      gap: 14px;
+      gap: 12px;
       flex-wrap: wrap;
     }
 
     .btn {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 8px;
-      padding: 13px 22px;
-      border-radius: 16px;
+      padding: 12px 22px;
+      border-radius: 14px;
       font-weight: 650;
-      font-size: 0.95rem;
+      font-size: 0.94rem;
       text-decoration: none;
-      transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+      transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+      cursor: pointer;
     }
     .btn:hover { transform: translateY(-2px); }
 
     .btn-primary {
-      color: #130b05;
-      background: linear-gradient(135deg, var(--gold), var(--ember));
-      box-shadow: 0 12px 30px rgba(255, 107, 26, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+      color: #ffffff;
+      background: linear-gradient(135deg, var(--azure-deep), var(--azure));
+      border: 1px solid var(--azure-sky);
+      box-shadow: 0 12px 28px rgba(0, 120, 212, 0.34);
     }
+    .btn-primary:hover { background: linear-gradient(135deg, var(--azure), #1a8fe8); }
 
     .btn-ghost {
       color: var(--text);
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: var(--card);
+      border: 1px solid var(--border);
     }
+    .btn-ghost:hover { background: var(--hover); border-color: var(--azure-sky); }
 
     .metrics {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
       gap: 14px;
-      margin: 46px 0 64px;
+      margin: 34px 0 56px;
     }
-
     .metric {
-      padding: 20px 18px;
-      border-radius: 20px;
+      padding: 20px 16px;
+      border-radius: 18px;
       text-align: center;
+      background: var(--card);
+      border: 1px solid var(--border);
     }
     .metric .val {
-      font-size: 1.55rem;
+      font-size: 1.5rem;
       font-weight: 750;
       letter-spacing: -0.02em;
-      color: #fff;
+      color: #ffffff;
     }
     .metric .lbl {
       font-size: 0.82rem;
@@ -219,101 +247,99 @@
       margin-top: 4px;
     }
 
-    section { padding: 28px 0 44px; }
+    section { padding: 26px 0 42px; }
     h2 {
-      font-size: clamp(1.6rem, 3vw, 2.2rem);
+      font-size: clamp(1.55rem, 2.8vw, 2.1rem);
       letter-spacing: -0.025em;
-      margin: 0 0 10px;
+      margin: 0 0 8px;
     }
-    .sub { color: var(--muted); margin: 0 0 24px; max-width: 65ch; }
+    .sub { color: var(--muted); margin: 0 0 22px; max-width: 65ch; }
 
-    .showcase {
-      padding: 20px;
-    }
+    .showcase { padding: 18px; }
     .tabs {
       display: flex;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
     .tab-btn {
       cursor: pointer;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.04);
-      color: var(--muted);
-      padding: 9px 16px;
-      border-radius: 999px;
-      font-size: 0.88rem;
+      font: inherit;
+      font-size: 0.86rem;
       font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
       transition: all 0.16s ease;
     }
+    .tab-btn:hover { background: var(--hover); color: var(--text); border-color: rgba(56, 189, 248, 0.55); }
     .tab-btn.active {
-      color: #fff;
-      background: linear-gradient(135deg, rgba(255, 107, 26, 0.34), rgba(87, 199, 255, 0.22));
-      border-color: rgba(255, 212, 92, 0.45);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      background: var(--active);
+      color: #ffffff;
+      border-color: var(--azure-sky);
     }
 
     .frame {
-      position: relative;
-      border-radius: 18px;
+      border-radius: 16px;
       overflow: hidden;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: #0a0f1c;
+      border: 1px solid var(--border);
+      background: #06080d;
     }
-    .frame img {
-      width: 100%;
-      height: auto;
-      display: block;
-    }
+    .frame img { width: 100%; height: auto; display: block; }
     .caption {
-      padding: 14px 16px;
+      padding: 13px 16px;
       font-size: 0.9rem;
       color: var(--muted);
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      background: rgba(8, 12, 22, 0.72);
+      background: var(--card);
+      border-top: 1px solid var(--border);
     }
     .caption strong { color: var(--text); }
 
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 16px;
+      gap: 14px;
     }
     .card {
-      padding: 22px;
-      border-radius: 22px;
+      padding: 20px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
     }
-    .card h3 {
-      margin: 0 0 8px;
-      font-size: 1.06rem;
-      letter-spacing: -0.01em;
-    }
-    .card p { margin: 0; color: var(--muted); font-size: 0.92rem; }
+    .card h3 { margin: 0 0 8px; font-size: 1.04rem; color: var(--text); }
+    .card p { margin: 0; font-size: 0.91rem; color: var(--muted); }
 
-    .arch {
+    .arch-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 18px;
-      align-items: stretch;
+      gap: 14px;
     }
     .arch-box {
-      padding: 24px;
-      border-radius: 22px;
-      border-left: 3px solid var(--cyan);
+      padding: 22px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
     }
-    .arch-box.ai { border-left-color: var(--ember); }
-    .arch-box ul { margin: 12px 0 0; padding-left: 18px; color: var(--muted); font-size: 0.92rem; }
-    .arch-box li { margin: 6px 0; }
+    .arch-box h3 { margin: 0 0 10px; font-size: 1.06rem; }
+    .arch-box ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.92rem; }
+    .arch-box li + li { margin-top: 6px; }
+    .arch-box code {
+      color: var(--azure-ice);
+      background: var(--surface);
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-size: 0.88em;
+    }
 
-    .code-card {
-      padding: 20px 22px;
-      border-radius: 22px;
-    }
+    .code-card { padding: 18px 20px; }
     .code-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
       margin-bottom: 10px;
       font-size: 0.85rem;
       color: var(--muted);
@@ -321,114 +347,116 @@
     pre {
       margin: 0;
       padding: 14px 16px;
-      border-radius: 14px;
-      background: rgba(4, 7, 14, 0.78);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #dbe8ff;
+      border-radius: 12px;
+      background: #080a0f;
+      border: 1px solid var(--border);
+      color: #dcebff;
       font-size: 0.86rem;
       overflow-x: auto;
     }
     .copy-btn {
       cursor: pointer;
-      padding: 5px 12px;
+      padding: 6px 14px;
       border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      background: var(--card);
       color: var(--text);
       font-size: 0.78rem;
-      font-weight: 600;
+      font-weight: 650;
     }
+    .copy-btn:hover { background: var(--hover); border-color: var(--azure-sky); }
 
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.9rem;
-    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
     th, td {
       text-align: left;
       padding: 12px 14px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      border-bottom: 1px solid var(--border);
     }
     th { color: var(--text); font-weight: 650; }
     td { color: var(--muted); }
+    td code {
+      color: var(--azure-ice);
+      background: var(--card);
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-size: 0.88em;
+    }
 
     footer {
       text-align: center;
       color: var(--muted);
-      font-size: 0.84rem;
-      padding: 36px 0 54px;
+      font-size: 0.85rem;
+      padding: 34px 0 54px;
     }
-    footer a { color: var(--gold); text-decoration: none; }
+    footer a { color: var(--azure-ice); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <header class="glass">
+    <header class="panel azure-ring">
       <a class="brand" href="#">
-        <img src="assets/redemption-logo.svg" alt="Redemption 2.0" />
-        <span>Redemption 2.0</span>
+        <img src="assets/redemption-logo.svg" alt="Redemption 3.0" />
+        <span>Redemption 3.0</span>
       </a>
       <nav>
-        <a href="#trailer">Trailer</a>
         <a href="#showcase">UI Showcase</a>
         <a href="#features">Features</a>
         <a href="#architecture">Architecture</a>
         <a href="#security">Security</a>
         <a href="#install">Install</a>
-        <a class="beta-btn" href="#beta">BETA · v2.0.0</a>
+        <a class="badge" href="#beta">BETA · v3.0.0</a>
         <a href="https://github.com/DARKGHOST46/redemption-2.0" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </header>
 
     <div class="hero">
-      <img class="hero-logo" src="assets/redemption-logo.svg" alt="Redemption 3.0 Squircle Mini-Door emblem" />
-      <div class="pill-tag"><span class="dot"></span> Redemption 3.0 &bull; Safe Rust &bull; Option A Matte Obsidian &bull; Windows 10/11</div>
+      <img class="hero-logo" src="assets/redemption-logo.svg" alt="Redemption 3.0 Squircle Azure Mini-Door logo" />
+      <div class="pill-tag"><span class="dot"></span> Redemption 3.0 &bull; Dark Mode Enforced &bull; Safe Rust &bull; Windows 10/11</div>
       <h1>Matte Obsidian. Reactive Azure.</h1>
       <p class="lead">
-        A clean-room Rust desktop shell redesigned with a solid opaque <code>#0F1117</code> continuous bar,
-        reactive azure-blue gradient outline, geometric Mini-Door Start mark, Hidden Tray Icons (<code>^</code>),
-        Sound &amp; Volume controls, desktop-icon-safe taskbar hiding, and optional offline Qwen3-1.7B AI.
+        A clean-room Rust desktop shell locked to a solid opaque <code>#0F1117</code> continuous bar with zero glass,
+        a reactive azure-blue gradient outline, geometric Mini-Door Start mark, dedicated Hidden Tray Icons (<code>^</code>)
+        and Sound (<code>🔊</code>) bar buttons, desktop-icon-safe taskbar hiding, and optional offline Qwen3-1.7B AI.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/DARKGHOST46/redemption-2.0/releases/tag/v2.0.0">Download Redemption 3.0</a>
-        <a class="btn btn-ghost" href="#showcase">See New Matte Obsidian UI</a>
-        <a class="btn btn-ghost" href="#beta">BETA Status &amp; Roadmap</a>
+        <a class="btn btn-ghost" href="#showcase">Explore Real UI Captures</a>
+        <a class="btn btn-ghost" href="#beta">v3.0.0 Notes</a>
       </div>
     </div>
 
     <div class="metrics">
-      <div class="metric glass"><div class="val">2.45 MiB</div><div class="lbl">Portable stripped binary</div></div>
-      <div class="metric glass"><div class="val">10.1 ms</div><div class="lbl">Direct2D hardware render</div></div>
-      <div class="metric glass"><div class="val">10 crates</div><div class="lbl">Isolated Rust workspace</div></div>
-      <div class="metric glass"><div class="val">88 tests</div><div class="lbl">0 clippy warnings</div></div>
-      <div class="metric glass"><div class="val">0 MB</div><div class="lbl">Idle AI RAM / VRAM</div></div>
+      <div class="metric"><div class="val">2.45 MiB</div><div class="lbl">Portable stripped binary</div></div>
+      <div class="metric"><div class="val">10.1 ms</div><div class="lbl">Direct2D hardware render</div></div>
+      <div class="metric"><div class="val">10 crates</div><div class="lbl">Isolated Rust workspace</div></div>
+      <div class="metric"><div class="val">88 tests</div><div class="lbl">0 clippy warnings</div></div>
+      <div class="metric"><div class="val">0 MB</div><div class="lbl">Idle AI RAM / VRAM</div></div>
     </div>
 
     <section id="showcase">
       <h2>Real Direct2D UI Showcase</h2>
-      <p class="sub">Actual frames rendered straight from Redemption 2.0's Direct2D + DirectWrite GPU pipeline — no mockups.</p>
-      <div class="showcase glass">
+      <p class="sub">Actual frames exported straight from Redemption 3.0's Direct2D + DirectWrite GPU renderer — zero mockups, zero glass blur.</p>
+      <div class="showcase panel azure-ring">
         <div class="tabs" role="tablist">
-          <button class="tab-btn active" data-img="assets/preview-hidden-tray.png" data-title="Hidden Tray Icons (^) — Solid Matte Obsidian" data-desc="Dedicated chevron button on the continuous Matte Obsidian bar opens miniature clickable icons for Windows Security / Defender, Steam, Epic Games, Discord, Spotify, and OneDrive — zero glass, zero blur.">Hidden Tray (^)</button>
-          <button class="tab-btn" data-img="assets/preview-sound.png" data-title="Sound &amp; Volume Flyout" data-desc="Dedicated speaker button right on the bar opens Mute / Unmute, Volume −10%, Volume +10%, UI SFX toggle, and Windows Sound Mixer inside a compact solid Matte Obsidian flyout.">Sound &amp; Volume</button>
-          <button class="tab-btn" data-img="assets/preview-tray.png" data-title="System Tray &amp; Quick Settings" data-desc="Solid opaque #0F1117 continuous bar and panel with elevated #161B26 cards, reactive azure-blue gradient outline, balanced Wi-Fi &amp; Bluetooth bar pair, and zero overlap across EN/FR/AR.">Matte Obsidian · Tray</button>
-          <button class="tab-btn" data-img="assets/preview-fr.png" data-title="Continuous Bar + French (FR)" data-desc="Solid Matte Obsidian capsule with flush segments and hairline dividers. The mini EN/FR/AR button cycles the whole UI language instantly and persists it.">Continuous Bar · FR</button>
-          <button class="tab-btn" data-img="assets/preview-ar.png" data-title="Arabic (AR) — true Right-to-Left" data-desc="DirectWrite right-to-left reading direction with mirrored row titles/badges and right-aligned headers, plus full Arabic bundles across the shell (English fallback for missing keys).">Arabic · RTL</button>
-          <button class="tab-btn" data-img="assets/preview-all-apps.png" data-title="Fire-with-A All Apps (A–Z) + Scrollbar &amp; Zing SFX" data-desc="Universal Windows app drawer merging FOLDERID_AppsFolder (Windows &amp; Store/MSIX), Start Menu shortcuts, and Registry App Paths — sorted strictly A–Z with real native/Store icons, live type-to-filter search, smooth mouse wheel/touchpad scrolling with a clickable liquid-glass scrollbar, and pure-Rust synthesized Zing SFX.">All Apps (A–Z)</button>
-          <button class="tab-btn" data-img="assets/preview-power.png" data-title="Power Options, Custom Timer &amp; Optional Visi Companion" data-desc="Native Win32 Turn Off, Restart, and Hibernate controls with 1-click confirmation guard and automatic taskbar restore, quick 15m/30m &amp; custom 5m–720m shutdown countdown timer, plus the optional toggleable floating Visi emotional side companion.">Power &amp; Visi</button>
-          <button class="tab-btn" data-img="assets/preview-mostate.png" data-title="MoState™ Top-Center Dynamic Island" data-desc="Mini Fire-with-X logo + glowing bar, live YouTube/Spotify/Media tracking via Windows SMTC with inline Prev / Pause / Next controls, synthesized Whoosh SFX, Quick Settings option toggles, and smart auto-hide when an app is open with no background playback.">MoState™ Island</button>
-          <button class="tab-btn" data-img="assets/preview-qwen-chat.png" data-title="Direct Qwen3 Windows Help Bot" data-desc="Dedicated 48&times;48 Fire-with-Q button opens offline multi-turn chat backed by a deterministic Rust intent router. Locate Steam/apps, open files &amp; pictures in Windows viewer, read/write text files, and create/read/modify Word .docx docs immediately with zero prompt (Qwen3-1.7B is text-only; secrets, raw shells, executables &amp; OS writes stay hard-blocked).">Qwen3 Help Bot</button>
-          <button class="tab-btn" data-img="assets/preview-wifi.png" data-title="Live Connected Wi-Fi &amp; Bluetooth Flyouts" data-desc="Shows your currently connected network/device first alongside all actively detected nearby Wi-Fi networks &amp; Bluetooth devices via Win32 inquiry scan — no unrelated saved-profile dump.">Inline Wi-Fi &amp; BT</button>
-          <button class="tab-btn" data-img="assets/preview-intelligence.png" data-title="System Intelligence Center + Qwen3 AI" data-desc="Live CPU &amp; RAM sparklines, composite Impact scores (S0–S100), sustained memory-leak detection, Startup Audit, Optimize, and on-demand Explain AI.">Intelligence Center</button>
+          <button class="tab-btn active" data-img="assets/preview-hidden-tray.png" data-title="Hidden Tray Icons (^) — Solid Matte Obsidian" data-desc="Dedicated chevron button on the continuous Matte Obsidian bar opens miniature clickable icons for Windows Security / Defender, Steam, Epic Games, Discord, Spotify, and OneDrive.">Hidden Tray (^)</button>
+          <button class="tab-btn" data-img="assets/preview-sound.png" data-title="Sound &amp; Volume Flyout" data-desc="Dedicated speaker button right on the bar opens Mute / Unmute, Volume −10%, Volume +10%, UI SFX toggle, and Windows Sound Mixer in a compact solid Matte Obsidian flyout.">Sound &amp; Volume</button>
+          <button class="tab-btn" data-img="assets/preview-tray.png" data-title="System Tray &amp; Quick Settings (Dark Mode Locked)" data-desc="Solid #0F1117 panel with 16 symmetrical dark-mode buttons (light mode removed), balanced Wi-Fi &amp; Bluetooth bar pair, running apps, MoState™, Power, and Replace Taskbar.">Quick Settings</button>
+          <button class="tab-btn" data-img="assets/preview-fr.png" data-title="Continuous Bar + French (FR)" data-desc="Solid Matte Obsidian continuous capsule with flush segments and hairline dividers. The mini EN/FR/AR button switches the entire UI language instantly.">Français (FR)</button>
+          <button class="tab-btn" data-img="assets/preview-ar.png" data-title="Arabic (AR) — True Right-to-Left" data-desc="DirectWrite right-to-left reading direction with mirrored row titles, badges, and right-aligned headers across the entire shell.">العربية (RTL)</button>
+          <button class="tab-btn" data-img="assets/preview-all-apps.png" data-title="All Apps (A–Z) + Scrollbar &amp; Zing SFX" data-desc="3×3 grid button opens a universal Windows app drawer merging Windows, Store/MSIX, Start Menu, and Registry App Paths sorted A–Z with live filtering and mouse-wheel scrolling.">All Apps (A–Z)</button>
+          <button class="tab-btn" data-img="assets/preview-power.png" data-title="Power Options, Custom Timer &amp; Optional Visi" data-desc="Native Win32 Turn Off, Restart, and Hibernate with confirmation guard and taskbar restore, quick 15m/30m &amp; custom 5m–720m timer, plus optional toggleable Visi companion.">Power &amp; Visi</button>
+          <button class="tab-btn" data-img="assets/preview-mostate.png" data-title="MoState™ Top-Center Dynamic Island" data-desc="Mini ajar door emblem + glowing activity bar, live YouTube/Spotify/Media tracking via Windows SMTC, inline Prev / Pause / Next controls, and synthesized Whoosh SFX.">MoState™ Island</button>
+          <button class="tab-btn" data-img="assets/preview-qwen-chat.png" data-title="Qwen3 Local Windows Help Bot" data-desc="Diamond node AI button opens offline multi-turn chat on loopback. Locate Steam/apps, open files/pictures, read/write text files, and create/edit Word .docx docs.">Qwen3 Help Bot</button>
+          <button class="tab-btn" data-img="assets/preview-wifi.png" data-title="Live Connected Wi-Fi &amp; Bluetooth Flyouts" data-desc="Displays your currently connected network or device first alongside actively detected nearby Wi-Fi networks and Bluetooth devices.">Wi-Fi &amp; BT</button>
+          <button class="tab-btn" data-img="assets/preview-intelligence.png" data-title="System Intelligence Center" data-desc="Live CPU &amp; RAM sparklines, composite Impact scores (S0–S100), sustained memory-leak detection, Startup Audit, Smart Optimize, and Explain AI.">Intelligence Center</button>
           <button class="tab-btn" data-img="assets/preview-explorer.png" data-title="This PC File Explorer" data-desc="Starts directly at live disks with capacity bars (turning red at &ge;88% used), Quick Folders, and paginated visual file tiles backed by IFileOperation.">This PC Explorer</button>
-          <button class="tab-btn" data-img="assets/preview-tray.png" data-title="System Tray &amp; Quick Settings" data-desc="Miniature Direct2D overflow, Wi-Fi &amp; Bluetooth indicators, running app switcher, MoState™ Island &amp; Whoosh SFX toggles, Dark/Light theme, autostart checkmark, and Replace Taskbar switch.">Tray &amp; Quick Settings</button>
-          <button class="tab-btn" data-img="assets/preview-orb.png" data-title="44&times;44 Auto-Collapse Fire-with-X Orb" data-desc="Clears the bottom bar completely whenever an app is open (and hides MoState™ unless background media is playing) and glides to a sleek circular Fire-with-X trigger on the right edge.">44&times;44 Side Orb</button>
         </div>
         <div class="frame">
           <img id="showcase-img" src="assets/preview-hidden-tray.png" alt="Redemption 3.0 solid Matte Obsidian continuous bar with dedicated Hidden Tray Icons flyout" />
           <div class="caption">
             <strong id="showcase-title">Hidden Tray Icons (^) — Solid Matte Obsidian</strong> —
-            <span id="showcase-desc">Dedicated chevron button on the continuous Matte Obsidian bar opens miniature clickable icons for Windows Security / Defender, Steam, Epic Games, Discord, Spotify, and OneDrive — zero glass, zero blur.</span>
+            <span id="showcase-desc">Dedicated chevron button on the continuous Matte Obsidian bar opens miniature clickable icons for Windows Security / Defender, Steam, Epic Games, Discord, Spotify, and OneDrive.</span>
           </div>
         </div>
       </div>
@@ -438,53 +466,47 @@
       <h2>Engineered Beyond a Skin</h2>
       <p class="sub">Every shell subsystem owns its state, models, UI, and lifecycle behind versioned typed messages.</p>
       <div class="grid">
-        <div class="card glass"><h3>Continuous Dock Bar</h3><p>The bar is one unified liquid-glass capsule with flush segments and hairline dividers instead of separate floating islands — still switchable to Floating, Full Width, or Left Aligned.</p></div>
-        <div class="card glass"><h3>English · Français · العربية</h3><p>Mini EN/FR/AR button on the bar switches the whole UI language. Arabic uses true right-to-left DirectWrite layout with mirrored alignment.</p></div>
-        <div class="card glass"><h3>Fire-with-A All Apps (A–Z)</h3><p>Universal installed-app drawer across any Windows PC merging Windows, Microsoft Store, and Desktop apps sorted A–Z, with lazy real icons, live search, mouse-wheel scrolling, and synthesized Zing SFX.</p></div>
-        <div class="card glass"><h3>Power, Timer, Profile &amp; Visi</h3><p>Native Win32 Turn Off, Restart &amp; Hibernate with confirmation guard, custom shutdown timer, custom user name &amp; picture avatar, and an optional toggleable Visi emotional side companion.</p></div>
-        <div class="card glass"><h3>Universal Vertical Scrolling</h3><p>Mouse wheel, Precision Touchpad, PageUp/PageDown, and clickable liquid-glass scrollbars across File Explorer, All Apps, Qwen3 Chat, Intelligence Center (up to 40 processes), Tray flyouts &amp; Start search.</p></div>
-        <div class="card glass"><h3>MoState™ Dynamic Island</h3><p>Top-center obsidian capsule with mini Fire-with-X logo, live YouTube/Spotify SMTC controls, pure-Rust synthesized Whoosh SFX, Quick Settings option toggles, and smart hide when apps are open with no background playback.</p></div>
-        <div class="card glass"><h3>8-Stage Liquid Glass</h3><p>Dual-layer SDF shadow, underside thickness lip, HostBackdrop Gaussian blur, internal AO, caustic sheen, chromatic glint, micro-grain, and machined triple-rim bevel.</p></div>
-        <div class="card glass"><h3>Auto-Hide Fire Orb</h3><p>Collapses cleanly to a 44&times;44 circle showing only the Fire-with-X emblem when apps are active so full-screen productivity stays spotless.</p></div>
-        <div class="card glass"><h3>System Intelligence Center</h3><p>Ranks processes by Impact score, explains CPU/RAM surges, flags sustained leaks (&ge;4 climbing samples), audits HKCU startup impact, and safely cleans stale temp files.</p></div>
-        <div class="card glass"><h3>Explorer + Weather + Search</h3><p>This PC drive dashboard, offline-first weather cache with opt-in Open-Meteo HTTPS refresh, and keyboard-first fuzzy launcher with inline calculator.</p></div>
+        <div class="card"><h3>Locked Solid Matte Obsidian Bar</h3><p>Opaque <code>#0F1117</code> surface with zero glass blur across every layout, a reactive azure-blue gradient outline, and locked by default (<code>auto_hide = false</code>) so no empty gap appears below maximized windows.</p></div>
+        <div class="card"><h3>Dedicated ^ Tray &amp; Sound Buttons</h3><p>First-class bar segments open miniature clickable icons for Windows Security/Defender, Steam, Epic Games, Discord, and Spotify, plus Mute / −10% / +10% / Windows Sound Mixer.</p></div>
+        <div class="card"><h3>Desktop-Icon-Safe Coexistence</h3><p>Hiding Windows' native taskbar no longer mutates <code>ABM_SETSTATE(ABS_AUTOHIDE)</code> or <code>rcWork</code>, so Explorer never rearranges or scrambles desktop icons on multi-monitor PCs.</p></div>
+        <div class="card"><h3>Dark Mode Enforced</h3><p>Light mode has been removed entirely for clean, uniform high-contrast readability across English, Français, and العربية (RTL).</p></div>
+        <div class="card"><h3>All Apps (A–Z) + Universal Scroll</h3><p>Merges Windows, Microsoft Store, and Desktop apps strictly A–Z with live search, real native icons, mouse-wheel &amp; touchpad scrolling, and synthesized Zing SFX.</p></div>
+        <div class="card"><h3>Power, Timer, Profile &amp; Visi</h3><p>Turn Off, Restart &amp; Hibernate with confirmation guard, custom shutdown timer, custom user name &amp; picture avatar, and an optional toggleable Visi side companion.</p></div>
       </div>
     </section>
 
     <section id="architecture">
-      <h2>Unbroken Monitoring Architecture</h2>
-      <p class="sub">Observation never depends on AI availability. Unloading, crashing, or skipping the model never interrupts system watching.</p>
-      <div class="arch">
-        <div class="arch-box glass">
-          <h3>ModuleId::TaskManager — Rust Watcher</h3>
+      <h2>Decoupled Rust + Local AI Architecture</h2>
+      <div class="arch-grid">
+        <div class="arch-box">
+          <h3>Deterministic Rust Watcher</h3>
           <ul>
-            <li>Monitors CPU, RAM, per-PID paths, spikes, sustained RAM climbs &amp; HKCU startup apps deterministically.</li>
-            <li>Runs continuously (every 10s closed, every 1s open) with near-zero overhead.</li>
-            <li>Feeds a bounded <strong>128-entry</strong> pending queue and a <strong>512 KiB</strong> rotating JSONL alert journal.</li>
-            <li>Roadmap: live DXGI/PDH GPU, disk, and network collectors.</li>
+            <li>Runs 100% independently of any LLM across 10 isolated crates.</li>
+            <li>Computes composite Impact scores, sustained memory-leak alerts, and Startup Audit classifications.</li>
+            <li>Persists alerts to a bounded, rotating local journal with cooldown deduplication.</li>
           </ul>
         </div>
-        <div class="arch-box ai glass">
-          <h3>ModuleId::Assistant — Local Qwen3-1.7B</h3>
+        <div class="arch-box">
+          <h3>Optional Offline Qwen3-1.7B</h3>
           <ul>
-            <li>Runs verified <code>Qwen3-1.7B-Q4_K_M.gguf</code> (1.28 GB, Apache-2.0) via trimmed <code>llama.cpp b13735</code> Vulkan (62 MB).</li>
             <li>Bound strictly to <code>127.0.0.1:18421</code> loopback with <code>--ctx-size 2048 --no-webui --log-disable</code>.</li>
-            <li>Starts on demand when you click <strong>Explain AI</strong> and auto-unloads after 120s idle (<strong>0 MB idle RAM</strong>).</li>
-            <li>Never watches the system — strictly translates already-detected alerts into plain language.</li>
+            <li>Starts on demand and auto-unloads after 120s idle (<strong>0 MB idle RAM</strong>).</li>
+            <li>Never watches the system — strictly assists with safe file, Word <code>.docx</code>, and alert explanations.</li>
           </ul>
         </div>
       </div>
     </section>
 
     <section id="security">
-      <h2>Security &amp; Windows Defender Guardrails</h2>
-      <div class="glass" style="padding: 8px 14px; overflow-x: auto;">
+      <h2>Security, Compatibility &amp; Defender Guardrails</h2>
+      <div class="panel" style="padding: 8px 14px; overflow-x: auto;">
         <table>
           <thead><tr><th>Boundary</th><th>Guarantee</th></tr></thead>
           <tbody>
             <tr><td><strong>Memory &amp; FFI safety</strong></td><td><code>#![forbid(unsafe_code)]</code> enforced on all 8 upper crates; FFI isolated in <code>platform</code> and <code>glass</code>.</td></tr>
-            <tr><td><strong>AV / SmartScreen clean</strong></td><td>No packers/UPX, no DLL injection, no <code>Shell_TrayWnd</code> spoofing, no global keyboard hooks, no SQLite notification scraping.</td></tr>
-            <tr><td><strong>Help Bot guardrails</strong></td><td>No raw shells; OS system writes, <code>AppData</code>, executables &amp; keys/secrets hard-blocked in Rust. Productive file/Steam/picture open, text read/write &amp; Word <code>.docx</code> run directly; deletes (Recycle Bin) &amp; startup disables keep a 1-click guard.</td></tr>
+            <tr><td><strong>Desktop icon safety</strong></td><td>Only hides/shows <code>Shell_TrayWnd</code> / <code>Shell_SecondaryTrayWnd</code> via <code>ShowWindowAsync</code>; never alters desktop work area.</td></tr>
+            <tr><td><strong>Windows compatibility</strong></td><td>Runtime-resolved DPI &amp; monitor APIs prevent loader crashes on Win 7/8.1/10/11. Hardware <code>DirectComposition</code> targets <strong>Windows 10 1803+ &amp; Windows 11 x64</strong>.</td></tr>
+            <tr><td><strong>AV / SmartScreen clean</strong></td><td>No packers/UPX, no DLL injection, no <code>Shell_TrayWnd</code> spoofing, no global keyboard hooks.</td></tr>
             <tr><td><strong>Loopback-only AI</strong></td><td>Dedicated <code>http_post_loopback</code> rejects every host outside <code>127.0.0.1</code>; zero external telemetry.</td></tr>
             <tr><td><strong>Taskbar &amp; process safety</strong></td><td>Critical OS PIDs locked; panic hook + <code>Drop</code> guard always restore the native Windows taskbar on exit.</td></tr>
           </tbody>
@@ -493,33 +515,33 @@
     </section>
 
     <section id="beta">
-      <div class="glass" style="padding: 24px; border-left: 3px solid var(--gold);">
+      <div class="panel azure-ring" style="padding: 24px;">
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
-          <span class="beta-btn">BETA</span>
-          <h2 style="margin:0;font-size:1.35rem;">Active Beta — More Coming</h2>
+          <span class="badge">BETA · v3.0.0</span>
+          <h2 style="margin:0;font-size:1.3rem;">Redemption 3.0 — Active Beta</h2>
         </div>
         <p style="margin:0;color:var(--muted);font-size:0.94rem;">
-          Redemption 2.0 is a working beta release, not the final product. Latest additions: <strong>continuous single-capsule dock bar</strong>, <strong>French &amp; Arabic (RTL) localization with a mini EN/FR/AR switcher</strong>, <strong>universal vertical scrolling</strong> (mouse wheel, Precision Touchpad, PageUp/PageDown &amp; clickable liquid-glass scrollbars across Explorer, All Apps, Qwen3 Chat, Intelligence Center, Tray flyouts &amp; Start search), <strong>Turn Off / Restart / Hibernate + Custom Shutdown Timer</strong>, <strong>customizable User Profile</strong> (name &amp; picture picker), <strong>optional toggleable Visi emotional side companion</strong>, <strong>Fire-with-A All Apps (A–Z) drawer</strong> (real icons, live filter &amp; <strong>Zing SFX</strong>), <strong>icon-only running software dock</strong>, <strong>MoState™</strong> top-center Dynamic Island (Whoosh SFX &amp; smart auto-hide), GPU <strong>ping ripple animations + ping SFX</strong>, live connected/detected Wi-Fi &amp; Bluetooth flyouts, direct Qwen3 Help Bot file/Steam/picture-open/text &amp; <strong>Word <code>.docx</code></strong> tools, and our 1080p 60fps trailer. Next queued: live DXGI/PDH GPU, disk &amp; network collectors, per-app resource budgets, stutter correlation timelines, and Authenticode release signing.
+          Latest updates in <strong>v3.0.0</strong>: solid <strong>Matte Obsidian</strong> surfaces everywhere (zero glass/blur), <strong>dark mode enforced</strong> (light mode removed), <strong>bar locked by default</strong> (<code>auto_hide = false</code> so no empty gap remains below maximized apps), new <strong>squircle azure Mini-Door</strong> executable icon, dedicated <strong>Hidden Tray Icons (<code>^</code>)</strong> and <strong>Sound (<code>🔊</code>)</strong> bar segments, <strong>desktop-icon-safe</strong> taskbar coexistence, runtime-resolved Win 7–11 DPI/monitor loaders, and <strong>88/88 passing tests</strong> with 0 clippy warnings.
         </p>
       </div>
     </section>
 
     <section id="install">
       <h2>Quick Install</h2>
-      <div class="code-card glass">
+      <div class="code-card panel">
         <div class="code-head">
-          <span>PowerShell — Download portable shell + SHA-256 verified Qwen3-1.7B AI</span>
+          <span>PowerShell — Run portable Redemption 3.0 + optional SHA-256 verified Qwen3-1.7B AI</span>
           <button class="copy-btn" data-copy="cmd-install">Copy</button>
         </div>
-        <pre id="cmd-install"># 1. Download Redemption-2.0.exe from Releases and run it directly (zero installer needed)
-# 2. Add the external Qwen3-1.7B Q4_K_M + trimmed llama.cpp Vulkan runtime (keeps the .exe tiny):
+        <pre id="cmd-install"># 1. Download Redemption-3.0.exe from Releases and run it directly (zero installer needed)
+# 2. Optional: add local Qwen3-1.7B Q4_K_M + trimmed llama.cpp Vulkan runtime:
 powershell -ExecutionPolicy Bypass -File .\packaging\setup-ai.ps1
-.\Redemption-2.0.exe --ai-status</pre>
+.\Redemption-3.0.exe --ai-status</pre>
       </div>
     </section>
 
     <footer>
-      Redemption 2.0 &bull; Dual-licensed <strong>MIT OR Apache-2.0</strong> &bull;
+      Redemption 3.0 &bull; Dual-licensed <strong>MIT OR Apache-2.0</strong> &bull;
       <a href="https://github.com/DARKGHOST46/redemption-2.0">DARKGHOST46/redemption-2.0</a> &bull;
       Qwen3-1.7B (Apache-2.0) &bull; llama.cpp (MIT)
     </footer>
@@ -530,22 +552,29 @@ powershell -ExecutionPolicy Bypass -File .\packaging\setup-ai.ps1
     const img = document.getElementById('showcase-img');
     const title = document.getElementById('showcase-title');
     const desc = document.getElementById('showcase-desc');
-    btns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        btns.forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        img.src = btn.dataset.img;
-        title.textContent = btn.dataset.title;
-        desc.textContent = btn.dataset.desc;
+    if (img && title && desc) {
+      btns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          btns.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          img.src = btn.dataset.img;
+          title.textContent = btn.dataset.title;
+          desc.textContent = btn.dataset.desc;
+        });
       });
-    });
+    }
     document.querySelectorAll('.copy-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const text = document.getElementById(btn.dataset.copy).innerText;
-        await navigator.clipboard.writeText(text);
-        const prev = btn.textContent;
-        btn.textContent = 'Copied!';
-        setTimeout(() => (btn.textContent = prev), 1400);
+        const el = document.getElementById(btn.dataset.copy);
+        if (!el) return;
+        try {
+          await navigator.clipboard.writeText(el.innerText);
+          const prev = btn.textContent;
+          btn.textContent = 'Copied!';
+          setTimeout(() => (btn.textContent = prev), 1400);
+        } catch (_) {
+          btn.textContent = 'Select & Copy';
+        }
       });
     });
   </script>
