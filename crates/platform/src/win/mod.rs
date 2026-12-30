@@ -16,6 +16,7 @@ pub mod network;
 pub mod power;
 pub mod sound;
 pub mod telemetry;
+pub mod tray;
 pub mod windows;
 
 pub use autostart::{autostart_enabled, disable_user_startup_app, list_user_startup_apps, set_autostart};
@@ -39,7 +40,9 @@ pub use network::{
 pub use power::{execute_power_action, is_hibernate_supported};
 pub use sound::{
     build_ping_wav, build_whoosh_wav, build_zing_wav, play_ping_sound, play_whoosh_sound, play_zing_sound,
+    toggle_system_mute, volume_step,
 };
+pub use tray::{HiddenTrayApp, list_hidden_tray_apps};
 pub use windows::foreground_window_id;
 
 use crate::{
@@ -53,9 +56,6 @@ use ::windows::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW,
 };
-use ::windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
-};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use velvet_core::config::Edge;
@@ -64,10 +64,39 @@ use velvet_core::models::{
 };
 use windows_core::{HRESULT, PWSTR};
 
-/// Opts the current process into Per-Monitor V2 DPI awareness.
+/// Opts the current process into the best available DPI awareness level across Windows 7–11:
+/// `SetProcessDpiAwarenessContext` (Win10 1703+) -> `SetProcessDpiAwareness` (Win8.1+) ->
+/// `SetProcessDPIAware` (Win7+).
+/// Uses runtime `GetProcAddress` so older Windows versions never fail at loader time.
 pub fn init_process_dpi() {
+    use ::windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_core::{s, w};
+
     unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if let Ok(user32) = LoadLibraryW(w!("user32.dll"))
+            && let Some(func) = GetProcAddress(user32, s!("SetProcessDpiAwarenessContext"))
+        {
+            let set_ctx: unsafe extern "system" fn(isize) -> i32 = std::mem::transmute(func);
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+            if set_ctx(-4) != 0 {
+                return;
+            }
+        }
+        if let Ok(shcore) = LoadLibraryW(w!("shcore.dll"))
+            && let Some(func) = GetProcAddress(shcore, s!("SetProcessDpiAwareness"))
+        {
+            let set_aware: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(func);
+            // PROCESS_PER_MONITOR_DPI_AWARE = 2
+            if set_aware(2) == 0 {
+                return;
+            }
+        }
+        if let Ok(user32) = LoadLibraryW(w!("user32.dll"))
+            && let Some(func) = GetProcAddress(user32, s!("SetProcessDPIAware"))
+        {
+            let set_legacy: unsafe extern "system" fn() -> i32 = std::mem::transmute(func);
+            let _ = set_legacy();
+        }
     }
 }
 

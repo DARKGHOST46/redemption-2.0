@@ -11,8 +11,8 @@ use velvet_core::squircle::Rect;
 use velvet_core::store::write_atomic;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::Shell::{
-    ABE_BOTTOM, ABE_TOP, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE,
-    ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
+    ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, APPBARDATA,
+    SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindowAsync,
@@ -101,8 +101,9 @@ pub fn ensure_explorer_taskbar_hidden() {
     }
 }
 
-/// Opt-in taskbar replacement: runs `SHAppBarMessage` + `ShowWindowAsync` on a dedicated
-/// background worker thread so startup and toggles never stall the UI thread.
+/// Opt-in taskbar replacement: hides `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` on a dedicated
+/// background worker thread WITHOUT changing `ABM_SETSTATE(ABS_AUTOHIDE)` so Windows Explorer
+/// never alters the desktop work area or rearranges desktop icons.
 pub fn hide_explorer_taskbar() {
     HIDE_DESIRED.store(true, Ordering::SeqCst);
     spawn_taskbar_op(|| {
@@ -114,30 +115,15 @@ pub fn hide_explorer_taskbar() {
             return;
         };
         if !note.exists() {
-            let mut d = app_bar_data(0);
-            let prev = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut d) } as u32;
-            if !HIDE_DESIRED.load(Ordering::SeqCst) {
-                return;
-            }
-            if write_atomic(&note, prev.to_string().as_bytes()).is_err() {
+            // Write a marker only (no ABM_SETSTATE mutation) so restore knows to re-show the taskbar.
+            if write_atomic(&note, b"hidden-only").is_err() {
                 return;
             }
         }
         if !HIDE_DESIRED.load(Ordering::SeqCst) {
             return;
         }
-        let bars = explorer_taskbars();
-        if let Some(primary) = bars.first() {
-            let mut d = app_bar_data(primary.0 as isize);
-            d.lParam = LPARAM(ABS_AUTOHIDE as isize);
-            unsafe {
-                SHAppBarMessage(ABM_SETSTATE, &mut d);
-            }
-        }
-        if !HIDE_DESIRED.load(Ordering::SeqCst) {
-            return;
-        }
-        for h in bars {
+        for h in explorer_taskbars() {
             unsafe {
                 let _ = ShowWindowAsync(h, SW_HIDE);
             }
@@ -145,7 +131,8 @@ pub fn hide_explorer_taskbar() {
     });
 }
 
-/// Restores Explorer's taskbar visibility and original state synchronously so exit/panic always finishes.
+/// Restores Explorer's taskbar visibility synchronously (and restores legacy saved ABM state if
+/// written by an older version) so exit/panic always leaves the desktop intact.
 pub fn restore_explorer_taskbar() {
     HIDE_DESIRED.store(false, Ordering::SeqCst);
     let _guard = TASKBAR_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -162,13 +149,16 @@ pub fn restore_explorer_taskbar() {
     if bars.is_empty() {
         return;
     }
-    let prev_state: u32 = saved.trim().parse().unwrap_or(0);
     for h in &bars {
         unsafe {
             let _ = ShowWindowAsync(*h, SW_SHOWNA);
         }
     }
-    if let Some(primary) = bars.first() {
+    let trimmed = saved.trim();
+    if trimmed != "hidden-only"
+        && let Ok(prev_state) = trimmed.parse::<u32>()
+        && let Some(primary) = bars.first()
+    {
         let mut d = app_bar_data(primary.0 as isize);
         d.lParam = LPARAM(prev_state as isize);
         unsafe {

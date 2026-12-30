@@ -31,6 +31,8 @@ pub enum TraySubview {
     Overview,
     Wifi,
     Bluetooth,
+    HiddenIcons,
+    Sound,
     Power,
     Profile,
 }
@@ -76,6 +78,9 @@ pub enum BarAction {
     ToggleAutoHide,
     ToggleMoState,
     ToggleMoStateSound,
+    ToggleSystemMute,
+    VolumeDown,
+    VolumeUp,
     MediaPlayPause,
     MediaNext,
     MediaPrev,
@@ -126,6 +131,15 @@ pub enum ButtonIcon {
     Hibernate,
 }
 
+/// Running tray / background app tuple: `(name, exe_key, launch_target, detail, icon)`.
+pub type HiddenTrayEntry = (
+    String,
+    String,
+    String,
+    String,
+    Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
+);
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BarSnapshot {
     pub windows: Vec<WindowSummary>,
@@ -146,6 +160,7 @@ pub struct BarSnapshot {
     pub wifi_networks: Vec<(String, String, bool)>,
     pub wifi_location_blocked: bool,
     pub bt_devices: Vec<(String, String, bool)>,
+    pub hidden_tray_apps: Vec<HiddenTrayEntry>,
     pub task_health_summary: String,
     pub cpu_history: Vec<f32>,
     pub ram_history: Vec<f32>,
@@ -718,7 +733,11 @@ impl BarController {
                         snapshot.wifi_networks.len().saturating_sub(vis)
                     }
                     TraySubview::Bluetooth => snapshot.bt_devices.len().saturating_sub(7),
-                    TraySubview::Power | TraySubview::Profile => 0,
+                    TraySubview::HiddenIcons => {
+                        let rows = snapshot.hidden_tray_apps.len().div_ceil(4);
+                        rows.saturating_sub(3)
+                    }
+                    TraySubview::Sound | TraySubview::Power | TraySubview::Profile => 0,
                 };
                 let cur = self.tray_scroll.min(max_scroll);
                 let next = if steps < 0 {
@@ -810,7 +829,11 @@ impl BarController {
                         snapshot.wifi_networks.len().saturating_sub(vis)
                     }
                     TraySubview::Bluetooth => snapshot.bt_devices.len().saturating_sub(7),
-                    TraySubview::Power | TraySubview::Profile => 0,
+                    TraySubview::HiddenIcons => {
+                        let rows = snapshot.hidden_tray_apps.len().div_ceil(4);
+                        rows.saturating_sub(3)
+                    }
+                    TraySubview::Sound | TraySubview::Power | TraySubview::Profile => 0,
                 };
                 let next = target(max_scroll);
                 let changed = next != self.tray_scroll;
@@ -2121,6 +2144,24 @@ impl BarController {
                             BarAction::OpenTraySubview(TraySubview::Bluetooth),
                         ),
                         (
+                            format!("^ {}", tr.tr("qs.hidden_icons")),
+                            tr.tr("qs.hidden_icons_sub").to_string(),
+                            ButtonIcon::Spark,
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::HiddenIcons),
+                        ),
+                        (
+                            tr.tr("qs.sound").to_string(),
+                            tr.tr("qs.sound_sub").to_string(),
+                            if config.mostate.sound {
+                                ButtonIcon::SoundOn
+                            } else {
+                                ButtonIcon::SoundOff
+                            },
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::Sound),
+                        ),
+                        (
                             format!("{autohide_mark} {}", tr.tr("qs.autohide")),
                             "Collapse on open app".to_string(),
                             ButtonIcon::None,
@@ -2372,6 +2413,143 @@ impl BarController {
                             ButtonIcon::Bluetooth,
                             false,
                             BarAction::OpenSystemSetting("ms-settings:bluetooth".to_string()),
+                        ),
+                        (
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                }
+                TraySubview::HiddenIcons => {
+                    const COLS: usize = 4;
+                    const VIS_ROWS: usize = 3;
+                    let pad = 16.0_f32;
+                    let inner_w = (spec.rect.w - pad * 2.0).max(160.0);
+                    let gap = 10.0_f32;
+                    let tile_w = (inner_w - gap * (COLS as f32 - 1.0)) / COLS as f32;
+                    let tile_h = 68.0_f32;
+                    let grid_top = spec.rect.y + 66.0;
+                    title = tr.tr("tray.hidden_title").to_string();
+                    subtitle = format!(
+                        "{} · {}",
+                        snapshot.hidden_tray_apps.len(),
+                        tr.tr("tray.hidden_subtitle")
+                    );
+                    let total_rows = snapshot.hidden_tray_apps.len().div_ceil(COLS);
+                    let scroll_row = self.tray_scroll.min(total_rows.saturating_sub(VIS_ROWS));
+                    for (idx, (name, exe_key, target, detail, icon)) in snapshot
+                        .hidden_tray_apps
+                        .iter()
+                        .skip(scroll_row * COLS)
+                        .take(COLS * VIS_ROWS)
+                        .enumerate()
+                    {
+                        let r = idx / COLS;
+                        let c = idx % COLS;
+                        let tx = spec.rect.x + pad + c as f32 * (tile_w + gap);
+                        let ty = grid_top + r as f32 * (tile_h + gap);
+                        let trect = Rect::new(tx, ty, tile_w, tile_h);
+                        let action = BarAction::OpenSystemSetting(target.clone());
+                        let hovered = self.hovered_action.as_ref() == Some(&action);
+                        let pressed = self.pressed_action.as_ref() == Some(&action);
+                        tiles.push(PanelTile {
+                            spec: SquircleSpec::new(trect, 12.0, config.bar.squircle_smoothing),
+                            kind: TileKind::App,
+                            title: truncate_label(name, 14),
+                            subtitle: truncate_label(detail, 14),
+                            ext_badge: exe_key.clone(),
+                            usage_ratio: None,
+                            icon: icon.clone(),
+                            hovered,
+                            pressed,
+                            action,
+                        });
+                    }
+                    scrollbar = make_scrollbar(
+                        spec.rect,
+                        grid_top,
+                        VIS_ROWS as f32 * (tile_h + gap) - gap,
+                        scroll_row,
+                        VIS_ROWS,
+                        total_rows,
+                    );
+                    button_defs = vec![
+                        (
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Back,
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::Overview),
+                        ),
+                        (
+                            "Windows Security".to_string(),
+                            "Defender".to_string(),
+                            ButtonIcon::Spark,
+                            false,
+                            BarAction::OpenSystemSetting("windowsdefender:".to_string()),
+                        ),
+                        (
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Close,
+                            false,
+                            BarAction::DismissPanels,
+                        ),
+                    ];
+                }
+                TraySubview::Sound => {
+                    title = tr.tr("sound.title").to_string();
+                    subtitle = tr.tr("sound.subtitle").to_string();
+                    let sound_mark = if config.mostate.sound { "✓" } else { "○" };
+                    button_defs = vec![
+                        (
+                            tr.tr("sound.mute").to_string(),
+                            "Master toggle".to_string(),
+                            ButtonIcon::SoundOff,
+                            true,
+                            BarAction::ToggleSystemMute,
+                        ),
+                        (
+                            tr.tr("sound.vol_down").to_string(),
+                            "Decrease level".to_string(),
+                            ButtonIcon::Prev,
+                            false,
+                            BarAction::VolumeDown,
+                        ),
+                        (
+                            tr.tr("sound.vol_up").to_string(),
+                            "Increase level".to_string(),
+                            ButtonIcon::Next,
+                            false,
+                            BarAction::VolumeUp,
+                        ),
+                        (
+                            format!("{sound_mark} {}", tr.tr("qs.whoosh")),
+                            "UI SFX audio".to_string(),
+                            if config.mostate.sound {
+                                ButtonIcon::SoundOn
+                            } else {
+                                ButtonIcon::SoundOff
+                            },
+                            config.mostate.sound,
+                            BarAction::ToggleMoStateSound,
+                        ),
+                        (
+                            tr.tr("sound.settings").to_string(),
+                            "Windows Mixer".to_string(),
+                            ButtonIcon::SoundOn,
+                            false,
+                            BarAction::OpenSystemSetting("ms-settings:sound".to_string()),
+                        ),
+                        (
+                            String::new(),
+                            String::new(),
+                            ButtonIcon::Back,
+                            true,
+                            BarAction::OpenTraySubview(TraySubview::Overview),
                         ),
                         (
                             String::new(),
@@ -3293,8 +3471,8 @@ fn layout_panel_buttons(
     };
     let rows = defs.len().div_ceil(cols);
     let pad = 16.0_f32;
-    let gap = 8.0_f32;
-    let btn_h = 44.0_f32;
+    let gap = if rows >= 8 { 6.0_f32 } else { 8.0_f32 };
+    let btn_h = if rows >= 8 { 37.0_f32 } else { 44.0_f32 };
     let total_h = rows as f32 * btn_h + rows.saturating_sub(1) as f32 * gap;
     let start_y = panel_rect.bottom() - pad - total_h;
     let btn_w = ((panel_rect.w - pad * 2.0 - gap * cols.saturating_sub(1) as f32) / cols as f32).max(80.0);
@@ -3581,7 +3759,29 @@ mod tests {
         let btn = &panel.buttons[0];
         let hit_btn = scene.hit_test(btn.spec.rect.center()).expect("button hit");
         assert_eq!(hit_btn.1, BarAction::OpenTraySubview(TraySubview::Wifi));
-        let cycle_btn = &panel.buttons[4];
+        let hidden_btn = panel
+            .buttons
+            .iter()
+            .find(|b| b.action == BarAction::OpenTraySubview(TraySubview::HiddenIcons))
+            .expect("hidden icons button");
+        assert_eq!(
+            scene.hit_test(hidden_btn.spec.rect.center()).map(|h| h.1),
+            Some(BarAction::OpenTraySubview(TraySubview::HiddenIcons))
+        );
+        let sound_btn = panel
+            .buttons
+            .iter()
+            .find(|b| b.action == BarAction::OpenTraySubview(TraySubview::Sound))
+            .expect("sound button");
+        assert_eq!(
+            scene.hit_test(sound_btn.spec.rect.center()).map(|h| h.1),
+            Some(BarAction::OpenTraySubview(TraySubview::Sound))
+        );
+        let cycle_btn = panel
+            .buttons
+            .iter()
+            .find(|b| b.action == BarAction::CycleBarLayout)
+            .expect("cycle layout button");
         let hit_cycle = scene.hit_test(cycle_btn.spec.rect.center()).expect("cycle hit");
         assert_eq!(hit_cycle.1, BarAction::CycleBarLayout);
     }

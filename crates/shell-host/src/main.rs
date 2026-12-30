@@ -243,6 +243,7 @@ fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassSc
                 accent_dot: island.accent_dot,
                 docked: island.docked,
                 divider_left: island.divider_left,
+                reactive_focus: None,
                 chips: island
                     .chips
                     .iter()
@@ -281,6 +282,7 @@ fn to_glass_scene(scene: &BarScene, media: Option<&MediaSessionInfo>) -> GlassSc
             accent_dot: false,
             docked: false,
             divider_left: false,
+            reactive_focus: None,
             chips: Vec::new(),
         });
     }
@@ -642,6 +644,7 @@ struct ShellRuntime {
     last_wifi_networks: Vec<(String, String, bool)>,
     last_wifi_location_blocked: bool,
     last_bt_devices: Vec<(String, String, bool)>,
+    last_hidden_tray_apps: Vec<velvet_ui_bar::HiddenTrayEntry>,
     pending_bt_scan_rx: Option<mpsc::Receiver<Vec<(String, String, bool)>>>,
     icon_cache: std::collections::HashMap<String, Option<std::sync::Arc<velvet_core::models::IconBitmap>>>,
     app_icon_cache:
@@ -781,6 +784,10 @@ impl ShellRuntime {
             last_wifi_networks: Vec::new(),
             last_wifi_location_blocked: false,
             last_bt_devices: Vec::new(),
+            last_hidden_tray_apps: velvet_platform::list_hidden_tray_apps()
+                .into_iter()
+                .map(|a| (a.name, a.exe_key, a.target, a.detail, a.icon))
+                .collect(),
             pending_bt_scan_rx: None,
             icon_cache: std::collections::HashMap::new(),
             app_icon_cache: std::collections::HashMap::new(),
@@ -1185,6 +1192,7 @@ impl ShellRuntime {
             wifi_networks: self.last_wifi_networks.clone(),
             wifi_location_blocked: self.last_wifi_location_blocked,
             bt_devices: self.last_bt_devices.clone(),
+            hidden_tray_apps: self.last_hidden_tray_apps.clone(),
             task_health_summary: self.last_task_health_summary.clone(),
             cpu_history,
             ram_history,
@@ -1260,6 +1268,9 @@ fn route_target(action: &BarAction) -> ModuleId {
         | BarAction::ToggleAutoHide
         | BarAction::ToggleMoState
         | BarAction::ToggleMoStateSound
+        | BarAction::ToggleSystemMute
+        | BarAction::VolumeDown
+        | BarAction::VolumeUp
         | BarAction::ExpandFromOrb
         | BarAction::CollapseToOrb
         | BarAction::RequestPowerAction(_)
@@ -1800,7 +1811,16 @@ fn run_shell_mode(
                                         let _ = tx.send(found);
                                     });
                             }
-                            TraySubview::Overview | TraySubview::Power | TraySubview::Profile => {}
+                            TraySubview::HiddenIcons => {
+                                rt.last_hidden_tray_apps = velvet_platform::list_hidden_tray_apps()
+                                    .into_iter()
+                                    .map(|a| (a.name, a.exe_key, a.target, a.detail, a.icon))
+                                    .collect();
+                            }
+                            TraySubview::Overview
+                            | TraySubview::Sound
+                            | TraySubview::Power
+                            | TraySubview::Profile => {}
                         }
                         changed = controller.apply_local_action(&mut cfg, &BarAction::OpenTraySubview(view));
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
@@ -1944,6 +1964,24 @@ fn run_shell_mode(
                     BarAction::OpenSystemSetting(uri) => {
                         let _ = velvet_platform::open_settings_uri(&uri);
                         controller.active_panel = None;
+                        changed = true;
+                    }
+                    BarAction::ToggleSystemMute => {
+                        velvet_platform::toggle_system_mute();
+                        rt.status_message = Some("Audio mute toggled".to_string());
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::VolumeDown => {
+                        velvet_platform::volume_step(false);
+                        rt.status_message = Some("Volume −10%".to_string());
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
+                        changed = true;
+                    }
+                    BarAction::VolumeUp => {
+                        velvet_platform::volume_step(true);
+                        rt.status_message = Some("Volume +10%".to_string());
+                        snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
                         changed = true;
                     }
                     BarAction::ConfirmPowerAction(action) => {

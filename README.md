@@ -5,7 +5,7 @@
 <h1 align="center">Redemption 2.0</h1>
 
 <p align="center">
-  <strong>Liquid-glass squircle Windows 11 shell built in safe Rust — with an isolated deterministic system watcher and optional local Qwen3-1.7B AI alert explainer.</strong>
+  <strong>Solid Matte Obsidian continuous Windows 11/10 shell built in safe Rust — with a reactive azure-blue gradient outline, Hidden Tray Icons (`^`), Sound controls, isolated system watcher, and optional local Qwen3-1.7B AI.</strong>
 </p>
 
 <p align="center">
@@ -24,7 +24,9 @@
   <img alt="License" src="https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-blue" />
 </p>
 
-> **BETA Notice:** Redemption 2.0 is actively evolving. Core liquid-glass shell with a **single continuous dock bar**, **French & Arabic (RTL)** localization with a mini `EN`/`FR`/`AR` switcher, icon-only running software dock, futuristic vector icon controls, deterministic Rust watcher, persistent alert journal, MoState™ Dynamic Island, live connected/detected Wi-Fi &amp; Bluetooth flyouts, native vertical scrolling across every scrollable panel, Turn Off / Restart / Hibernate power controls with a custom shutdown timer, customizable user profile, optional toggleable Visi side companion, and offline Qwen3-1.7B Live Chat (with direct file/Steam/picture open, text read/write &amp; Word `.docx` support) work today; live DXGI/PDH GPU, disk, and network collectors plus deeper workflow polish are in progress.
+> **BETA Notice:** Redemption 2.0 is actively evolving. Features include the **Option A — Matte Obsidian** solid continuous bar (`#0F1117`, zero glass, reactive `#005A9E → #0078D4 → #38BDF8 → #5CC8FF` azure gradient outline), geometric **ajar Mini-Door** Start logo, **Diamond Node** AI icon, **3×3 Grid** All Apps (A–Z) button, **Hidden Tray Icons (`^`)** flyout (Windows Security / Defender, Steam, Epic Games Launcher, Discord, Spotify, and more as miniature icons), **Sound & Volume** controls (Mute, −10%, +10%, SFX toggle, Windows Sound Mixer), **desktop-icon-safe taskbar hiding** (never mutates `ABM_SETSTATE` / work area), **French & Arabic (RTL)** localization with a mini `EN`/`FR`/`AR` switcher, MoState™ Dynamic Island, live connected/detected Wi-Fi &amp; Bluetooth flyouts, universal vertical scrolling, Turn Off / Restart / Hibernate power controls with custom shutdown timer, customizable user profile, optional toggleable Visi side companion, and offline Qwen3-1.7B Live Chat.
+>
+> **Windows Compatibility:** Desktop-icon-safe coexistence and runtime-resolved DPI/monitor APIs support Windows 7/8.1/10/11 loader safety (`SetProcessDpiAwarenessContext` → `SetProcessDpiAwareness` → `SetProcessDPIAware`). The hardware compositor (`DirectComposition` + `Windows.UI.Composition`) targets **Windows 10 1803+ and Windows 11 x64**.
 
 ---
 

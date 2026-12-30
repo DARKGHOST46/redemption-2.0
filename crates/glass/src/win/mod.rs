@@ -88,6 +88,7 @@ mod tests {
                     accent_dot: false,
                     docked: false,
                     divider_left: false,
+                    reactive_focus: None,
                     chips: vec![GlassChipView {
                         rect: Rect::new(34.0, 267.0, 34.0, 34.0),
                         radius: 11.0,
@@ -110,6 +111,7 @@ mod tests {
                     accent_dot: true,
                     docked: false,
                     divider_left: false,
+                    reactive_focus: None,
                     chips: Vec::new(),
                 },
             ],
@@ -172,6 +174,7 @@ mod tests {
                 accent_dot: false,
                 docked: false,
                 divider_left: false,
+                reactive_focus: None,
                 chips: Vec::new(),
             }],
             panel: None,
@@ -179,20 +182,20 @@ mod tests {
         let bgra = device
             .render_scene_offscreen_bgra(86, 86, 1.0, &scene, &palette)
             .expect("render start logo scene");
-        // Verify bright flame-toned pixels exist inside the logo region (center 43, 43).
-        let mut warm_pixels = 0usize;
-        for y in 30..56 {
-            for x in 32..54 {
+        // Verify crisp azure-blue mini-door pixels exist inside the logo region (center 43, 43).
+        let mut azure_pixels = 0usize;
+        for y in 28..58 {
+            for x in 28..58 {
                 let i = (y * 86 + x) * 4;
                 let (b, r, a) = (bgra[i], bgra[i + 2], bgra[i + 3]);
-                if a > 200 && r > 180 && r > b.saturating_add(40) {
-                    warm_pixels += 1;
+                if a > 180 && b > 160 && b > r.saturating_add(40) {
+                    azure_pixels += 1;
                 }
             }
         }
         assert!(
-            warm_pixels > 20,
-            "expected fiery StartLogo pixels, found {warm_pixels}"
+            azure_pixels > 15,
+            "expected azure mini-door StartLogo pixels, found {azure_pixels}"
         );
         device.trim_idle_resources();
     }
@@ -293,6 +296,7 @@ mod tests {
                 accent_dot: false,
                 docked: false,
                 divider_left: false,
+                reactive_focus: None,
                 chips: Vec::new(),
             }],
             panel: None,
@@ -300,19 +304,19 @@ mod tests {
         let bgra = device
             .render_scene_offscreen_bgra(88, 88, 1.0, &scene, &palette)
             .expect("render Fire-with-A logo scene");
-        let mut warm_pixels = 0usize;
-        for y in 30..58 {
-            for x in 32..56 {
+        let mut azure_pixels = 0usize;
+        for y in 28..60 {
+            for x in 28..60 {
                 let i = (y * 88 + x) * 4;
                 let (b, r, a) = (bgra[i], bgra[i + 2], bgra[i + 3]);
-                if a > 200 && r > 180 && r > b.saturating_add(40) {
-                    warm_pixels += 1;
+                if a > 160 && b > 140 && b > r.saturating_add(30) {
+                    azure_pixels += 1;
                 }
             }
         }
         assert!(
-            warm_pixels > 20,
-            "expected fiery AllAppsFire pixels, found {warm_pixels}"
+            azure_pixels > 6,
+            "expected azure center dot on AllApps grid glyph, found {azure_pixels}"
         );
         device.trim_idle_resources();
     }

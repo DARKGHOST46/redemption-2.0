@@ -17,16 +17,17 @@ pub mod win;
 
 #[cfg(windows)]
 pub use win::{
-    BluetoothDeviceEntry, DiscoveredApp, MediaCommand, MediaMonitor, SingleInstanceGuard, WifiNetwork,
-    WindowsPlatform, acquire_single_instance, autostart_enabled, classify_media_source, connect_wifi_ssid,
-    current_wifi_connection, default_user_name, disable_user_startup_app, discover_all_installed_apps,
-    discover_start_menu_apps, ensure_explorer_taskbar_hidden, execute_power_action, explorer_taskbar_hidden,
-    extract_shell_app_icon, extract_window_icon, foreground_window_id, hide_explorer_taskbar,
-    http_get_loopback, http_post_loopback, https_get, init_process_dpi, is_hibernate_supported,
-    launch_installed_app, list_bluetooth_devices, list_bluetooth_devices_ex, list_user_startup_apps,
-    list_wifi_networks, load_avatar_bitmap, local_clock_strings, open_https_url, open_path,
-    open_settings_uri, optimize_safe_temp, pick_image_file, play_ping_sound, play_whoosh_sound,
-    play_zing_sound, restore_explorer_taskbar, set_autostart, upgrade_browser_youtube,
+    BluetoothDeviceEntry, DiscoveredApp, HiddenTrayApp, MediaCommand, MediaMonitor, SingleInstanceGuard,
+    WifiNetwork, WindowsPlatform, acquire_single_instance, autostart_enabled, classify_media_source,
+    connect_wifi_ssid, current_wifi_connection, default_user_name, disable_user_startup_app,
+    discover_all_installed_apps, discover_start_menu_apps, ensure_explorer_taskbar_hidden,
+    execute_power_action, explorer_taskbar_hidden, extract_shell_app_icon, extract_window_icon,
+    foreground_window_id, hide_explorer_taskbar, http_get_loopback, http_post_loopback, https_get,
+    init_process_dpi, is_hibernate_supported, launch_installed_app, list_bluetooth_devices,
+    list_bluetooth_devices_ex, list_hidden_tray_apps, list_user_startup_apps, list_wifi_networks,
+    load_avatar_bitmap, local_clock_strings, open_https_url, open_path, open_settings_uri,
+    optimize_safe_temp, pick_image_file, play_ping_sound, play_whoosh_sound, play_zing_sound,
+    restore_explorer_taskbar, set_autostart, toggle_system_mute, upgrade_browser_youtube, volume_step,
 };
 
 #[cfg(not(windows))]
@@ -115,6 +116,27 @@ pub fn connect_wifi_ssid(_ssid: &str) -> Result<(), PlatformError> {
 pub fn list_bluetooth_devices() -> Vec<BluetoothDeviceEntry> {
     Vec::new()
 }
+
+#[cfg(not(windows))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct HiddenTrayApp {
+    pub name: String,
+    pub exe_key: String,
+    pub target: String,
+    pub detail: String,
+    pub icon: Option<std::sync::Arc<velvet_core::models::IconBitmap>>,
+}
+
+#[cfg(not(windows))]
+pub fn list_hidden_tray_apps() -> Vec<HiddenTrayApp> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+pub fn toggle_system_mute() {}
+
+#[cfg(not(windows))]
+pub fn volume_step(_up: bool) {}
 
 #[cfg(not(windows))]
 pub fn list_bluetooth_devices_ex(_active_inquiry: bool) -> Vec<BluetoothDeviceEntry> {

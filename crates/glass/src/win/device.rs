@@ -1,7 +1,7 @@
 //! D3D11 + Direct2D device wrapper with Hardware/WARP selection, device-loss recovery, and idle trimming.
 
 use crate::scene::GlassScene;
-use crate::win::d2d_path::paint_squircle_layer;
+use crate::win::d2d_path::{paint_solid_azure_bar, paint_squircle_layer};
 use crate::win::text::{TextEngine, paint_card_content, paint_panel_content};
 use crate::{GlassBackendKind, GlassBoxLayer, GlassError, GlassRenderer};
 use velvet_core::color::GlassPalette;
@@ -291,10 +291,16 @@ impl GlassDevice {
         let mut draw_err = None;
         if scene.visible {
             if let Some(shell_spec) = scene.bar_shell {
-                let mut shell_layer = GlassBoxLayer::new(shell_spec, *palette);
-                shell_layer.elevation = 12.0;
-                shell_layer.rim_width = 1.15;
-                if let Err(err) = paint_squircle_layer(&dc, &self.factory, &shell_layer) {
+                let focus_ratio = scene
+                    .cards
+                    .iter()
+                    .find(|c| c.docked && (c.hovered || c.active))
+                    .map(|c| {
+                        ((c.spec.rect.center().x - shell_spec.rect.x) / shell_spec.rect.w.max(1.0))
+                            .clamp(0.14, 0.86)
+                    });
+                if let Err(err) = paint_solid_azure_bar(&dc, &self.factory, shell_spec, palette, focus_ratio)
+                {
                     draw_err = Some(err);
                 }
             }

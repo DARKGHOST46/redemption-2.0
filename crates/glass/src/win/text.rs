@@ -2,7 +2,7 @@
 
 use crate::scene::{GlassButtonIcon, GlassCardView, GlassGlyph, GlassPanelView, GlassTileKind};
 use crate::win::d2d_path::{
-    build_squircle_geometry, gradient_brush_stops, paint_squircle_layer, vec2, vertical_gradient_brush,
+    build_squircle_geometry, paint_solid_azure_bar, paint_squircle_layer, vec2, vertical_gradient_brush,
 };
 use crate::{GlassBoxLayer, GlassError};
 use velvet_core::color::{GlassPalette, Rgba, ThemeMode};
@@ -10,11 +10,11 @@ use velvet_core::squircle::Rect;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F,
     D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
-    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT, ID2D1DeviceContext, ID2D1Factory1,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT, ID2D1DeviceContext, ID2D1Factory1,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -388,6 +388,129 @@ fn draw_fallback_app_icon(
                 Rgba::new(0.05, 0.14, 0.07, 0.95),
             );
         }
+    } else if low.contains("defender") || low.contains("security") {
+        // Crisp Azure Windows Security shield icon.
+        if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+            && let Ok(sink) = unsafe { geo.Open() }
+        {
+            unsafe {
+                sink.BeginFigure(vec2(cx, cy - r * 0.92), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(vec2(cx + r * 0.78, cy - r * 0.56));
+                sink.AddLine(vec2(cx + r * 0.72, cy + r * 0.14));
+                sink.AddLine(vec2(cx, cy + r * 0.92));
+                sink.AddLine(vec2(cx - r * 0.72, cy + r * 0.14));
+                sink.AddLine(vec2(cx - r * 0.78, cy - r * 0.56));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            if unsafe { sink.Close() }.is_ok() {
+                if let Ok(fill) =
+                    unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.0, 0.471, 0.831, 0.95)), None) }
+                {
+                    unsafe {
+                        dc.FillGeometry(&geo, &fill, None);
+                    }
+                }
+                if let Ok(br) =
+                    unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.361, 0.784, 1.0, 0.95)), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 1.1, None);
+                    }
+                }
+            }
+        }
+        // Subtle checkmark inside shield.
+        if let Ok(br) =
+            unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.98, 0.99, 1.0, 0.98)), None) }
+        {
+            unsafe {
+                dc.DrawLine(
+                    vec2(cx - r * 0.30, cy + r * 0.02),
+                    vec2(cx - r * 0.06, cy + r * 0.28),
+                    &br,
+                    1.7,
+                    None,
+                );
+                dc.DrawLine(
+                    vec2(cx - r * 0.06, cy + r * 0.28),
+                    vec2(cx + r * 0.36, cy - r * 0.24),
+                    &br,
+                    1.7,
+                    None,
+                );
+            }
+        }
+    } else if low.contains("epic") {
+        // Minimal monochrome Epic Games Launcher shield badge.
+        if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+            && let Ok(sink) = unsafe { geo.Open() }
+        {
+            unsafe {
+                sink.BeginFigure(vec2(cx - r * 0.72, cy - r * 0.88), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(vec2(cx + r * 0.72, cy - r * 0.88));
+                sink.AddLine(vec2(cx + r * 0.72, cy + r * 0.44));
+                sink.AddLine(vec2(cx, cy + r * 0.90));
+                sink.AddLine(vec2(cx - r * 0.72, cy + r * 0.44));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            if unsafe { sink.Close() }.is_ok() {
+                if let Ok(fill) =
+                    unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.14, 0.16, 0.20, 0.98)), None) }
+                {
+                    unsafe {
+                        dc.FillGeometry(&geo, &fill, None);
+                    }
+                }
+                if let Ok(br) =
+                    unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.92, 0.95, 0.99, 0.88)), None) }
+                {
+                    unsafe {
+                        dc.DrawGeometry(&geo, &br, 1.1, None);
+                    }
+                }
+            }
+        }
+        // Clean geometric "E" glyph.
+        let fg = Rgba::new(0.96, 0.97, 0.99, 0.98);
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.30, cy - r * 0.46, r * 0.18, r * 0.82),
+            0.8,
+            fg,
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.30, cy - r * 0.46, r * 0.60, r * 0.16),
+            0.8,
+            fg,
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.30, cy - r * 0.12, r * 0.48, r * 0.15),
+            0.8,
+            fg,
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.30, cy + r * 0.20, r * 0.60, r * 0.16),
+            0.8,
+            fg,
+        );
+    } else if low.contains("discord") {
+        let box_r = Rect::new(cx - r * 0.92, cy - r * 0.92, r * 1.84, r * 1.84);
+        fill_solid_rect(dc, box_r, r * 0.48, Rgba::new(0.345, 0.396, 0.949, 0.98));
+        fill_solid_rect(
+            dc,
+            Rect::new(cx - r * 0.42, cy - r * 0.20, r * 0.24, r * 0.28),
+            r * 0.12,
+            Rgba::new(1.0, 1.0, 1.0, 0.98),
+        );
+        fill_solid_rect(
+            dc,
+            Rect::new(cx + r * 0.18, cy - r * 0.20, r * 0.24, r * 0.28),
+            r * 0.12,
+            Rgba::new(1.0, 1.0, 1.0, 0.98),
+        );
     } else if low.contains("explorer") {
         fill_solid_rect(
             dc,
@@ -1130,144 +1253,117 @@ fn fill_diag_x(
     }
 }
 
-fn draw_fire_flame_base_scaled(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32, s: f32) {
-    // Outer stylized flame silhouette (~21*s tall x 15.5*s wide).
-    let pt = |dx: f32, dy: f32| vec2(cx + dx * s, cy + dy * s);
-    if let Ok(flame_geo) = unsafe { factory.CreatePathGeometry() }
-        && let Ok(sink) = (unsafe { flame_geo.Open() })
-    {
-        unsafe {
-            sink.BeginFigure(pt(0.6, -10.5), D2D1_FIGURE_BEGIN_FILLED);
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(3.8, -5.6),
-                point2: pt(7.9, -2.4),
-                point3: pt(7.6, 2.0),
-            });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(7.3, 7.0),
-                point2: pt(4.2, 10.2),
-                point3: pt(0.0, 10.2),
-            });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(-4.2, 10.2),
-                point2: pt(-7.9, 6.8),
-                point3: pt(-7.6, 2.0),
-            });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(-7.4, -1.6),
-                point2: pt(-6.0, -3.8),
-                point3: pt(-4.6, -5.0),
-            });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(-3.8, -3.4),
-                point2: pt(-3.1, -2.5),
-                point3: pt(-2.3, -2.3),
-            });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(-0.8, -5.5),
-                point2: pt(-0.3, -8.6),
-                point3: pt(0.6, -10.5),
-            });
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        }
-        if unsafe { sink.Close() }.is_ok()
-            && let Ok(brush) = gradient_brush_stops(
-                dc,
-                pt(0.0, -10.5),
-                pt(0.0, 10.2),
-                &[
-                    D2D1_GRADIENT_STOP {
-                        position: 0.0,
-                        color: d2d_color(Rgba::new(1.0, 0.94, 0.48, 1.0)),
-                    },
-                    D2D1_GRADIENT_STOP {
-                        position: 0.48,
-                        color: d2d_color(Rgba::new(1.0, 0.49, 0.11, 1.0)),
-                    },
-                    D2D1_GRADIENT_STOP {
-                        position: 1.0,
-                        color: d2d_color(Rgba::new(0.88, 0.15, 0.18, 1.0)),
-                    },
-                ],
-            )
-        {
-            unsafe {
-                dc.FillGeometry(&flame_geo, &brush, None);
-            }
-        }
-    }
+fn draw_mini_door_logo(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    fg: Rgba,
+) {
+    // Option A — Ajar Mini-Door Mark (minimal doorway frame + slightly ajar door leaf + azure edge & dot).
+    let azure = Rgba::new(0.220, 0.741, 0.973, 1.0); // #38BDF8
+    let fw = 15.0 * scale;
+    let fh = 18.0 * scale;
+    let stroke_w = (1.55 * scale).max(1.1);
+    let frame = Rect::new(cx - fw * 0.5, cy - fh * 0.5, fw, fh);
+    stroke_solid_rect(dc, frame, 2.2 * scale, stroke_w, fg.with_alpha(0.95));
 
-    // Inner bright gold core teardrop glow.
-    if let Ok(core_geo) = unsafe { factory.CreatePathGeometry() }
-        && let Ok(sink) = (unsafe { core_geo.Open() })
+    // Slightly ajar inner door leaf angled inward.
+    let lx = frame.x + 2.4 * scale;
+    let rx = frame.right() - 4.4 * scale;
+    let ty_l = frame.y + 1.8 * scale;
+    let by_l = frame.bottom() - 1.8 * scale;
+    let ty_r = frame.y + 3.4 * scale;
+    let by_r = frame.bottom() - 3.4 * scale;
+    if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+        && let Ok(sink) = unsafe { geo.Open() }
     {
         unsafe {
-            sink.BeginFigure(pt(0.2, -3.2), D2D1_FIGURE_BEGIN_FILLED);
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(2.2, -0.6),
-                point2: pt(4.3, 1.2),
-                point3: pt(4.2, 3.8),
-            });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(4.1, 6.4),
-                point2: pt(2.3, 8.0),
-                point3: pt(0.0, 8.0),
-            });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(-2.3, 8.0),
-                point2: pt(-4.3, 6.4),
-                point3: pt(-4.2, 3.8),
-            });
-            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                point1: pt(-4.1, 1.2),
-                point2: pt(-1.8, -0.6),
-                point3: pt(0.2, -3.2),
-            });
+            sink.BeginFigure(vec2(lx, ty_l), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(vec2(rx, ty_r));
+            sink.AddLine(vec2(rx, by_r));
+            sink.AddLine(vec2(lx, by_l));
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
         }
-        if unsafe { sink.Close() }.is_ok()
-            && let Ok(brush) = vertical_gradient_brush(
-                dc,
-                Rect::new(cx - 4.2 * s, cy - 3.2 * s, 8.4 * s, 11.2 * s),
-                Rgba::new(1.0, 0.97, 0.74, 0.78),
-                Rgba::new(1.0, 0.62, 0.16, 0.28),
-            )
-        {
-            unsafe {
-                dc.FillGeometry(&core_geo, &brush, None);
+        if unsafe { sink.Close() }.is_ok() {
+            if let Ok(fill) =
+                unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.0, 0.471, 0.831, 0.34)), None) }
+            {
+                unsafe {
+                    dc.FillGeometry(&geo, &fill, None);
+                }
+            }
+            if let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(azure), None) } {
+                unsafe {
+                    dc.DrawGeometry(&geo, &br, (1.4 * scale).max(1.0), None);
+                }
             }
         }
     }
+    // Tiny azure handle dot on the ajar door edge.
+    let dot_r = (1.5 * scale).max(1.1);
+    fill_solid_rect(
+        dc,
+        Rect::new(rx - 3.0 * scale - dot_r, cy - dot_r, dot_r * 2.0, dot_r * 2.0),
+        dot_r,
+        Rgba::new(0.361, 0.784, 1.0, 1.0), // #5CC8FF
+    );
 }
 
-fn draw_fire_flame_base(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
-    draw_fire_flame_base_scaled(dc, factory, cx, cy, 1.0);
+fn draw_diamond_ai_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32, fg: Rgba) {
+    // Option A — Minimal four-vertex diamond with central azure node dot (zero flame).
+    let azure = Rgba::new(0.220, 0.741, 0.973, 1.0); // #38BDF8
+    let r = 8.2_f32;
+    if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+        && let Ok(sink) = unsafe { geo.Open() }
+    {
+        unsafe {
+            sink.BeginFigure(vec2(cx, cy - r), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(vec2(cx + r, cy));
+            sink.AddLine(vec2(cx, cy + r));
+            sink.AddLine(vec2(cx - r, cy));
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        if unsafe { sink.Close() }.is_ok() {
+            if let Ok(fill) =
+                unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.0, 0.471, 0.831, 0.16)), None) }
+            {
+                unsafe {
+                    dc.FillGeometry(&geo, &fill, None);
+                }
+            }
+            if let Ok(br) = unsafe { dc.CreateSolidColorBrush(&d2d_color(fg.with_alpha(0.92)), None) } {
+                unsafe {
+                    dc.DrawGeometry(&geo, &br, 1.55, None);
+                }
+            }
+        }
+    }
+    fill_solid_rect(dc, Rect::new(cx - 2.3, cy - 2.3, 4.6, 4.6), 2.3, azure);
+}
+
+fn draw_apps_grid_logo(dc: &ID2D1DeviceContext, cx: f32, cy: f32, fg: Rgba) {
+    // Clean minimal 3x3 rounded dot/square grid for All Apps (A-Z) — zero flame.
+    let azure = Rgba::new(0.220, 0.741, 0.973, 1.0);
+    let cell = 3.4_f32;
+    let step = 5.4_f32;
+    for row in -1..=1 {
+        for col in -1..=1 {
+            let x = cx + col as f32 * step - cell * 0.5;
+            let y = cy + row as f32 * step - cell * 0.5;
+            let color = if row == 0 && col == 0 {
+                azure
+            } else {
+                fg.with_alpha(0.90)
+            };
+            fill_solid_rect(dc, Rect::new(x, y, cell, cell), 1.0, color);
+        }
+    }
 }
 
 fn draw_fire_x_logo_scaled(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32, s: f32) {
-    draw_fire_flame_base_scaled(dc, factory, cx, cy, s);
-    fill_diag_x(
-        dc,
-        factory,
-        cx,
-        cy + 2.0 * s,
-        4.0 * s,
-        1.65 * s,
-        Rgba::new(0.14, 0.03, 0.03, 0.88),
-    );
-    fill_diag_x(
-        dc,
-        factory,
-        cx,
-        cy + 2.0 * s,
-        3.8 * s,
-        1.05 * s,
-        Rgba::new(1.0, 0.99, 0.96, 0.99),
-    );
-}
-
-fn draw_fire_x_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
-    draw_fire_x_logo_scaled(dc, factory, cx, cy, 1.0);
+    draw_mini_door_logo(dc, factory, cx, cy, s, Rgba::new(0.94, 0.96, 0.99, 1.0));
 }
 
 fn draw_mostate_prefix(
@@ -1351,73 +1447,6 @@ fn draw_mostate_prefix(
             }
         }
         _ => {}
-    }
-}
-
-fn draw_fire_q_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
-    draw_fire_flame_base(dc, factory, cx, cy);
-    let q_ellipse = D2D1_ELLIPSE {
-        point: vec2(cx - 0.3, cy + 1.5),
-        radiusX: 3.5,
-        radiusY: 3.7,
-    };
-    let tail_start = vec2(cx + 1.2, cy + 3.0);
-    let tail_end = vec2(cx + 4.3, cy + 5.9);
-    // Dark ember contrast halo for legibility over bright flame core.
-    if let Ok(halo) = unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.14, 0.03, 0.03, 0.90)), None) }
-    {
-        unsafe {
-            dc.DrawEllipse(&q_ellipse, &halo, 2.6, None);
-            dc.DrawLine(tail_start, tail_end, &halo, 2.7, None);
-        }
-    }
-    // Luminous white Q ring + tail.
-    if let Ok(white) = unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(1.0, 0.99, 0.96, 0.99)), None) }
-    {
-        unsafe {
-            dc.DrawEllipse(&q_ellipse, &white, 1.45, None);
-            dc.DrawLine(tail_start, tail_end, &white, 1.55, None);
-        }
-    }
-}
-
-fn draw_fire_a_logo(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, cx: f32, cy: f32) {
-    draw_fire_flame_base(dc, factory, cx, cy);
-    let apex = vec2(cx, cy - 2.3);
-    let left_foot = vec2(cx - 3.6, cy + 5.6);
-    let right_foot = vec2(cx + 3.6, cy + 5.6);
-    let bar_l = vec2(cx - 2.1, cy + 2.6);
-    let bar_r = vec2(cx + 2.1, cy + 2.6);
-    if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
-        && let Ok(sink) = (unsafe { geo.Open() })
-    {
-        unsafe {
-            sink.BeginFigure(left_foot, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddLine(apex);
-            sink.AddLine(right_foot);
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            sink.BeginFigure(bar_l, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddLine(bar_r);
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-        }
-        if unsafe { sink.Close() }.is_ok() {
-            // Dark ember contrast halo for legibility over the bright flame core.
-            if let Ok(halo) =
-                unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(0.14, 0.03, 0.03, 0.90)), None) }
-            {
-                unsafe {
-                    dc.DrawGeometry(&geo, &halo, 2.7, None);
-                }
-            }
-            // Luminous warm white A emblem.
-            if let Ok(white) =
-                unsafe { dc.CreateSolidColorBrush(&d2d_color(Rgba::new(1.0, 0.99, 0.96, 0.99)), None) }
-            {
-                unsafe {
-                    dc.DrawGeometry(&geo, &white, 1.55, None);
-                }
-            }
-        }
     }
 }
 
@@ -1598,13 +1627,13 @@ pub fn draw_glyph(
     match glyph {
         GlassGlyph::None => {}
         GlassGlyph::StartLogo => {
-            draw_fire_x_logo(dc, factory, cx, cy);
+            draw_mini_door_logo(dc, factory, cx, cy, 1.0, palette.fg_primary);
         }
         GlassGlyph::QwenFire => {
-            draw_fire_q_logo(dc, factory, cx, cy);
+            draw_diamond_ai_logo(dc, factory, cx, cy, palette.fg_primary);
         }
         GlassGlyph::AllAppsFire => {
-            draw_fire_a_logo(dc, factory, cx, cy);
+            draw_apps_grid_logo(dc, cx, cy, palette.fg_primary);
         }
         GlassGlyph::MoStateYouTube
         | GlassGlyph::MoStateSpotify
@@ -1775,28 +1804,34 @@ pub fn paint_card_content(
         card_palette.fg_secondary = Rgba::new(0.76, 0.82, 0.93, 0.86);
     }
     let r = card.spec.rect;
-    if card.docked {
+    if card.id == 96 || card.id == 99 || is_mostate {
+        paint_solid_azure_bar(dc, factory, card.spec, palette, card.reactive_focus)?;
+        if card.id == 96 {
+            return Ok(());
+        }
+    } else if card.docked {
         if card.divider_left {
             fill_solid_rect(
                 dc,
                 Rect::new(r.x, r.y + 11.0, 1.0, (r.h - 22.0).max(8.0)),
                 0.5,
-                palette.fg_primary.with_alpha(0.11),
+                palette.fg_primary.with_alpha(0.12),
             );
         }
         if card.hovered || card.active || card.pressed {
             let inset = r.inset(3.0, 4.0);
             let rad = (card.spec.clamped_radius() - 5.0).clamp(8.0, inset.h * 0.5);
             let overlay = if card.pressed {
-                palette.fg_primary.with_alpha(0.16)
+                Rgba::new(0.0, 0.471, 0.831, 0.28)
             } else if card.active {
-                palette.accent.with_alpha(0.24)
+                Rgba::new(0.0, 0.471, 0.831, 0.20)
             } else {
-                palette.fg_primary.with_alpha(0.09)
+                Rgba::new(0.220, 0.741, 0.973, 0.11)
             };
             fill_solid_rect(dc, inset, rad, overlay);
             if card.active {
-                stroke_solid_rect(dc, inset, rad, 1.1, palette.accent.with_alpha(0.72));
+                let u = Rect::new(r.center().x - 10.0, r.bottom() - 4.0, 20.0, 2.2);
+                fill_solid_rect(dc, u, 1.1, Rgba::new(0.361, 0.784, 1.0, 0.98));
             }
         }
     } else {

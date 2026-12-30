@@ -2,7 +2,7 @@
 
 use crate::{GlassBoxLayer, GlassError, render_squircle_shadow_rgba};
 use std::sync::OnceLock;
-use velvet_core::color::{Rgba, ThemeMode};
+use velvet_core::color::{GlassPalette, Rgba, ThemeMode};
 use velvet_core::squircle::{PathCmd, Rect, SquircleSpec};
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::UI::Composition::{CompositionGeometricClip, CompositionPath, Compositor};
@@ -171,6 +171,175 @@ pub(crate) fn gradient_brush_stops(
     };
     unsafe { dc.CreateLinearGradientBrush(&props, None, &collection) }
         .map_err(|e| GlassError::BackendUnavailable(format!("CreateLinearGradientBrush: {e}")))
+}
+
+/// Paints Option A's solid opaque **Matte Obsidian** bar (`#0F1117`, zero glass/blur)
+/// wrapped in a crisp `1.5px` **reactive azure-blue gradient outline** (`#005A9E -> #0078D4 -> #38BDF8 -> #5CC8FF`)
+/// whose bright peak tracks `focus_x_ratio` (`0.0..=1.0`).
+pub fn paint_solid_azure_bar(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory1,
+    spec: SquircleSpec,
+    palette: &GlassPalette,
+    focus_x_ratio: Option<f32>,
+) -> Result<(), GlassError> {
+    let rect = spec.rect;
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return Ok(());
+    }
+    let is_light = palette.mode == ThemeMode::Light;
+    let is_hc = palette.mode == ThemeMode::HighContrast;
+
+    // Subtle crisp elevation shadow (no heavy glass glow).
+    if !is_hc {
+        let reach = 14.0_f32;
+        let strength = if is_light { 0.16 } else { 0.42 };
+        let shadow = render_squircle_shadow_rgba(spec, reach, strength);
+        let mut bgra = shadow.pixels_rgba;
+        for px in bgra.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        if let Ok(bitmap) = unsafe {
+            dc.CreateBitmap(
+                D2D_SIZE_U {
+                    width: shadow.width,
+                    height: shadow.height,
+                },
+                Some(bgra.as_ptr().cast()),
+                shadow.width * 4,
+                &props,
+            )
+        } {
+            let y_off = 3.0_f32;
+            let dest = D2D_RECT_F {
+                left: rect.x - reach,
+                top: rect.y - reach + y_off,
+                right: rect.x - reach + shadow.width as f32,
+                bottom: rect.y - reach + y_off + shadow.height as f32,
+            };
+            unsafe {
+                dc.DrawBitmap(
+                    &bitmap,
+                    Some(&dest),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+
+    // Solid opaque Matte Obsidian fill (#0F1117) or clean light matte (#F4F6F9).
+    let fill_color = if is_hc {
+        Rgba::new(0.0, 0.0, 0.0, 1.0)
+    } else if is_light {
+        Rgba::new(0.957, 0.965, 0.976, 1.0)
+    } else {
+        Rgba::new(0.059, 0.067, 0.090, 1.0)
+    };
+    let fill_geo = build_squircle_geometry(factory, spec)?;
+    let fill_brush = unsafe { dc.CreateSolidColorBrush(&d2d_color(fill_color), None) }
+        .map_err(|e| GlassError::BackendUnavailable(format!("CreateSolidColorBrush: {e}")))?;
+    unsafe {
+        dc.FillGeometry(&fill_geo, &fill_brush, None);
+    }
+
+    // Subtle 1px inner top highlight for machined precision (still 100% solid, zero glass).
+    if !is_hc {
+        let inner_spec = SquircleSpec::new(
+            rect.inset(1.5, 1.5),
+            (spec.clamped_radius() - 1.5).max(0.0),
+            spec.clamped_smoothing(),
+        );
+        if let Ok(inner_geo) = build_squircle_geometry(factory, inner_spec)
+            && let Ok(inner_br) = unsafe {
+                dc.CreateSolidColorBrush(
+                    &d2d_color(if is_light {
+                        Rgba::new(1.0, 1.0, 1.0, 0.85)
+                    } else {
+                        Rgba::new(1.0, 1.0, 1.0, 0.06)
+                    }),
+                    None,
+                )
+            }
+        {
+            unsafe {
+                dc.DrawGeometry(&inner_geo, &inner_br, 1.0, None);
+            }
+        }
+    }
+
+    // Reactive 1.5px azure-blue gradient outline (#005A9E -> #0078D4 -> #38BDF8 -> #5CC8FF).
+    let stroke_spec = SquircleSpec::new(
+        rect.inset(0.75, 0.75),
+        (spec.clamped_radius() - 0.75).max(0.0),
+        spec.clamped_smoothing(),
+    );
+    let stroke_geo = build_squircle_geometry(factory, stroke_spec)?;
+    let peak = focus_x_ratio.unwrap_or(0.28).clamp(0.14, 0.86);
+    let lo = (peak - 0.22).clamp(0.02, 0.90);
+    let hi = (peak + 0.22).clamp(0.10, 0.98);
+    let edge_col = if is_hc {
+        palette.accent
+    } else {
+        Rgba::new(0.0, 0.353, 0.620, 0.88) // #005A9E
+    };
+    let mid_col = if is_hc {
+        palette.accent
+    } else {
+        Rgba::new(0.0, 0.471, 0.831, 0.98) // #0078D4
+    };
+    let peak_col = if is_hc {
+        palette.accent
+    } else {
+        Rgba::new(0.361, 0.784, 1.0, 1.0) // #5CC8FF
+    };
+    let sky_col = if is_hc {
+        palette.accent
+    } else {
+        Rgba::new(0.220, 0.741, 0.973, 0.96) // #38BDF8
+    };
+    let outline_brush = gradient_brush_stops(
+        dc,
+        vec2(rect.x, rect.y),
+        vec2(rect.right(), rect.bottom()),
+        &[
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: d2d_color(edge_col),
+            },
+            D2D1_GRADIENT_STOP {
+                position: lo,
+                color: d2d_color(mid_col),
+            },
+            D2D1_GRADIENT_STOP {
+                position: peak,
+                color: d2d_color(peak_col),
+            },
+            D2D1_GRADIENT_STOP {
+                position: hi,
+                color: d2d_color(sky_col),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: d2d_color(edge_col),
+            },
+        ],
+    )?;
+    unsafe {
+        dc.DrawGeometry(&stroke_geo, &outline_brush, 1.6, None);
+    }
+    Ok(())
 }
 
 /// Paints an 8-stage physically inspired thick liquid-glass squircle slab:

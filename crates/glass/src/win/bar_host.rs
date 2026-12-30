@@ -545,6 +545,14 @@ impl HostState {
         let mut effective_cards: Vec<GlassCardView> =
             Vec::with_capacity(scene.cards.len() + usize::from(scene.bar_shell.is_some()));
         if let Some(shell_spec) = scene.bar_shell {
+            let reactive_focus = scene
+                .cards
+                .iter()
+                .find(|c| c.docked && (c.hovered || c.active))
+                .map(|c| {
+                    ((c.spec.rect.center().x - shell_spec.rect.x) / shell_spec.rect.w.max(1.0))
+                        .clamp(0.14, 0.86)
+                });
             effective_cards.push(GlassCardView {
                 id: 96,
                 spec: shell_spec,
@@ -557,6 +565,7 @@ impl HostState {
                 accent_dot: false,
                 docked: false,
                 divider_left: false,
+                reactive_focus,
                 chips: Vec::new(),
             });
         }
@@ -863,7 +872,7 @@ impl HostState {
             card.spec.clamped_radius(),
             card.spec.clamped_smoothing(),
         );
-        let backdrop = if card.docked {
+        let backdrop = if card.docked || matches!(card.id, 96 | 98 | 99) {
             None
         } else {
             Some(self.attach_backdrop(&container, local, clip_spec)?)

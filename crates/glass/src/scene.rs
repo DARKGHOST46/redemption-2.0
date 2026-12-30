@@ -76,6 +76,7 @@ pub struct GlassCardView {
     pub accent_dot: bool,
     pub docked: bool,
     pub divider_left: bool,
+    pub reactive_focus: Option<f32>,
     pub chips: Vec<GlassChipView>,
 }
 

@@ -207,6 +207,52 @@ pub fn play_whoosh_sound() {
     }
 }
 
+/// Sends a documented Windows virtual media key event (`VK_VOLUME_MUTE`, `VK_VOLUME_UP`, `VK_VOLUME_DOWN`).
+/// Works cleanly across Windows 7, 8.1, 10, and 11 with zero extra COM dependencies.
+fn send_volume_key(vk: u16) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+    };
+    let inputs = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    ..Default::default()
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        },
+    ];
+    unsafe {
+        let _ = SendInput(&inputs, size_of::<INPUT>() as i32);
+    }
+}
+
+/// Toggles system master audio mute via documented `SendInput(VK_VOLUME_MUTE)`.
+pub fn toggle_system_mute() {
+    send_volume_key(0xAD); // VK_VOLUME_MUTE
+}
+
+/// Steps system master volume up or down via `SendInput(VK_VOLUME_UP / VK_VOLUME_DOWN)`.
+pub fn volume_step(up: bool) {
+    // Each key tap adjusts Windows volume by 2%; tap 5 times for a crisp ~10% step.
+    let vk = if up { 0xAF } else { 0xAE }; // VK_VOLUME_UP / VK_VOLUME_DOWN
+    for _ in 0..5 {
+        send_volume_key(vk);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
