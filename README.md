@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="packaging/assets/redemption-logo.svg" width="96" height="96" alt="Redemption 2.0 Fire-with-X logo" />
+  <img src="packaging/assets/redemption-logo.svg" width="96" height="96" alt="Redemption 3.0 Squircle Azure Mini-Door logo" />
 </p>
 
-<h1 align="center">Redemption 2.0</h1>
+<h1 align="center">Redemption 3.0</h1>
 
 <p align="center">
   <strong>Solid Matte Obsidian continuous Windows 11/10 shell built in safe Rust — with a reactive azure-blue gradient outline, Hidden Tray Icons (`^`), Sound controls, isolated system watcher, and optional local Qwen3-1.7B AI.</strong>

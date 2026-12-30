@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Build script generating the Redemption 2.0 multi-resolution Fire-with-X `.ico`
+//! Build script generating the Redemption 3.0 multi-resolution Option A Squircle Azure Mini-Door `.ico`
 //! and Windows VERSIONINFO resource, linked via `rc.exe` when building on Windows.
 
 use std::env;
@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const ICON_SIZES: &[u32] = &[16, 32, 48, 64, 128];
+const ICON_SIZES: &[u32] = &[16, 24, 32, 48, 64, 128, 256];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -29,8 +29,8 @@ fn main() {
     let rc_contents = r#"1 ICON "redemption.ico"
 
 1 VERSIONINFO
-FILEVERSION 2,0,0,0
-PRODUCTVERSION 2,0,0,0
+FILEVERSION 3,0,0,0
+PRODUCTVERSION 3,0,0,0
 FILEFLAGSMASK 0x3FL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -41,13 +41,13 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "Redemption 2.0\0"
-            VALUE "FileDescription", "Redemption 2.0 Squircle Liquid Glass Shell\0"
-            VALUE "FileVersion", "2.0.0\0"
+            VALUE "CompanyName", "Redemption 3.0\0"
+            VALUE "FileDescription", "Redemption 3.0 Matte Obsidian Azure Shell\0"
+            VALUE "FileVersion", "3.0.0\0"
             VALUE "InternalName", "Redemption\0"
             VALUE "OriginalFilename", "Redemption.exe\0"
-            VALUE "ProductName", "Redemption 2.0\0"
-            VALUE "ProductVersion", "2.0.0\0"
+            VALUE "ProductName", "Redemption 3.0\0"
+            VALUE "ProductVersion", "3.0.0\0"
         END
     END
     BLOCK "VarFileInfo"
@@ -214,11 +214,6 @@ fn blend(dst: (f32, f32, f32, f32), src: (f32, f32, f32, f32)) -> (f32, f32, f32
     (r, g, b, out_a)
 }
 
-fn smin(a: f32, b: f32, k: f32) -> f32 {
-    let h = (k - (a - b).abs()).max(0.0) / k;
-    a.min(b) - h * h * k * 0.25
-}
-
 fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let pax = px - ax;
     let pay = py - ay;
@@ -230,98 +225,108 @@ fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-fn flame_sdf(x: f32, y: f32) -> f32 {
-    // Lower ember bulb.
-    let bx = x / 0.49;
-    let by = (y - 0.19) / 0.46;
-    let bulb = ((bx * bx + by * by).sqrt() - 1.0) * 0.46;
+fn point_in_quad(px: f32, py: f32, pts: [(f32, f32); 4]) -> bool {
+    let mut sign = 0.0_f32;
+    for i in 0..4 {
+        let (ax, ay) = pts[i];
+        let (bx, by) = pts[(i + 1) % 4];
+        let cross = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+        if cross.abs() < 1e-6 {
+            continue;
+        }
+        if sign == 0.0 {
+            sign = cross;
+        } else if sign * cross < 0.0 {
+            return false;
+        }
+    }
+    true
+}
 
-    // Main rising S-curved flame tongue.
-    let t = ((0.22 - y) / 0.90).clamp(0.0, 1.0);
-    let center_x = 0.055 * (t * std::f32::consts::PI).sin() - 0.03 * t;
-    let half_w = lerp(0.42, 0.02, t.powf(0.82));
-    let upper = if y > -0.70 && y < 0.26 {
-        (x - center_x).abs() - half_w
+fn quad_edge_dist(px: f32, py: f32, pts: [(f32, f32); 4]) -> f32 {
+    let mut d = f32::INFINITY;
+    for i in 0..4 {
+        let (ax, ay) = pts[i];
+        let (bx, by) = pts[(i + 1) % 4];
+        d = d.min(seg_dist(px, py, ax, ay, bx, by));
+    }
+    d
+}
+
+fn rounded_rect_sdf(x: f32, y: f32, hx: f32, hy: f32, r: f32) -> f32 {
+    let qx = x.abs() - (hx - r);
+    let qy = y.abs() - (hy - r);
+    let out = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    let inside = qx.max(qy).min(0.0);
+    out + inside - r
+}
+
+fn azure_gradient(t: f32) -> (f32, f32, f32) {
+    // #005A9E -> #0078D4 -> #38BDF8 -> #5CC8FF
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.45 {
+        let k = t / 0.45;
+        (lerp(0.0, 0.0, k), lerp(0.353, 0.471, k), lerp(0.620, 0.831, k))
+    } else if t < 0.78 {
+        let k = (t - 0.45) / 0.33;
+        (lerp(0.0, 0.220, k), lerp(0.471, 0.741, k), lerp(0.831, 0.973, k))
     } else {
-        let dy = if y <= -0.70 { -0.70 - y } else { y - 0.26 };
-        let dx = ((x - center_x).abs() - half_w).max(0.0);
-        (dx * dx + dy * dy).sqrt()
-    };
-
-    // Subtle secondary side flame lick on upper-left.
-    let lx = x + 0.30;
-    let ly = y + 0.08;
-    let l_dist = ((lx * 1.45).powi(2) + (ly * 0.95).powi(2)).sqrt() - 0.23;
-
-    let d = smin(bulb, upper, 0.16);
-    smin(d, l_dist, 0.10)
+        let k = (t - 0.78) / 0.22;
+        (lerp(0.220, 0.361, k), lerp(0.741, 0.784, k), lerp(0.973, 1.0, k))
+    }
 }
 
 fn sample_logo(x: f32, y: f32) -> (f32, f32, f32, f32) {
-    // Dark glass squircle badge: |x|^3.8 + |y|^3.8 <= 0.88^3.8.
+    // Option A — Solid Matte Obsidian Squircle badge: |x|^3.8 + |y|^3.8 <= 0.89^3.8.
     let r_sq = (x.abs().powf(3.8) + y.abs().powf(3.8)).powf(1.0 / 3.8);
     if r_sq > 0.89 {
         return (0.0, 0.0, 0.0, 0.0);
     }
 
-    let bg_t = ((y + 0.88) / 1.76).clamp(0.0, 1.0);
+    // Solid opaque Matte Obsidian fill (#0F1117) with subtle vertical depth (#131722 -> #0D0F15).
+    let bg_t = ((y + 0.89) / 1.78).clamp(0.0, 1.0);
     let mut col = (
-        lerp(0.086, 0.039, bg_t), // #161A26 -> #0A0C13
-        lerp(0.102, 0.047, bg_t),
-        lerp(0.149, 0.075, bg_t),
+        lerp(0.075, 0.051, bg_t),
+        lerp(0.090, 0.059, bg_t),
+        lerp(0.133, 0.082, bg_t),
         1.0,
     );
 
-    // Subtle top glass sheen inside badge.
-    if y < -0.10 {
-        let sheen = ((-0.10 - y) / 0.78).powf(1.8) * 0.18;
-        col = blend(col, (1.0, 1.0, 1.0, sheen));
+    // Subtle deep azure ambient core behind the doorway (executive, restrained).
+    let glow_d = ((x * x) + (y * y)).sqrt();
+    let glow = (1.0 - (glow_d / 0.78)).clamp(0.0, 1.0).powf(2.4) * 0.20;
+    col = blend(col, (0.0, 0.471, 0.831, glow));
+
+    // Crisp reactive azure-blue gradient outline along squircle perimeter.
+    if r_sq > 0.815 {
+        let diag_t = ((x * 0.55 - y * 0.65) + 0.89) / 1.78;
+        let (ar, ag, ab) = azure_gradient(diag_t);
+        let alpha = if r_sq > 0.832 { 0.96 } else { 0.45 };
+        col = blend(col, (ar, ag, ab, alpha));
     }
 
-    // Soft warm radial ember glow behind the flame.
-    let glow_d = ((x * x) + ((y - 0.08) * (y - 0.08))).sqrt();
-    let glow = (1.0 - (glow_d / 0.82)).clamp(0.0, 1.0).powf(2.2) * 0.42;
-    col = blend(col, (1.0, 0.34, 0.08, glow));
-
-    // Specular glass border rim along squircle perimeter.
-    if r_sq > 0.835 {
-        let rim_t = ((y + 0.88) / 1.76).clamp(0.0, 1.0);
-        let rim_a = lerp(0.58, 0.14, rim_t);
-        col = blend(col, (1.0, 0.96, 0.92, rim_a));
+    // Outer rectangular mini-door frame (#E8EEF6).
+    let frame_sdf = rounded_rect_sdf(x, y, 0.36, 0.46, 0.065);
+    if frame_sdf.abs() < 0.044 {
+        col = blend(col, (0.910, 0.933, 0.965, 0.97));
     }
 
-    // Stylized Fire emblem: #E01F28 (base) -> #FF7315 (mid) -> #FFF066 (tip).
-    let fd = flame_sdf(x, y);
-    if fd < 0.0 {
-        let ft = ((0.64 - y) / 1.32).clamp(0.0, 1.0);
-        let (fr, fg, fb) = if ft < 0.50 {
-            let k = ft * 2.0;
-            (lerp(0.878, 1.0, k), lerp(0.122, 0.451, k), lerp(0.157, 0.082, k))
-        } else {
-            let k = (ft - 0.50) * 2.0;
-            (lerp(1.0, 1.0, k), lerp(0.451, 0.941, k), lerp(0.082, 0.400, k))
-        };
-        col = blend(col, (fr, fg, fb, 1.0));
-
-        // Inner bright gold core.
-        let cd = (((x / 0.27).powi(2)) + (((y - 0.20) / 0.30).powi(2))).sqrt();
-        if cd < 1.0 {
-            let ca = (1.0 - cd).powf(1.4) * 0.65;
-            col = blend(col, (1.0, 0.97, 0.72, ca));
-        }
+    // Slightly ajar inner door leaf angled inward.
+    let door_pts = [(-0.24, -0.37), (0.14, -0.27), (0.14, 0.27), (-0.24, 0.37)];
+    if point_in_quad(x, y, door_pts) {
+        let door_t = ((x + 0.24) / 0.38).clamp(0.0, 1.0);
+        let (dr, dg, db) = azure_gradient(door_t * 0.65 + 0.12);
+        col = blend(col, (dr, dg, db, 0.38));
+    }
+    let door_edge = quad_edge_dist(x, y, door_pts);
+    if door_edge < 0.036 {
+        col = blend(col, (0.220, 0.741, 0.973, 0.98)); // #38BDF8 leading edge
     }
 
-    // Bold centered X inside the heart of the flame (dark halo + gleaming white core).
-    let cy_x = 0.16_f32;
-    let arm = 0.23_f32;
-    let d1 = seg_dist(x, y, -arm, cy_x - arm, arm, cy_x + arm);
-    let d2 = seg_dist(x, y, arm, cy_x - arm, -arm, cy_x + arm);
-    let xd = d1.min(d2);
-    if xd < 0.115 {
-        col = blend(col, (0.14, 0.03, 0.03, 0.90));
-    }
-    if xd < 0.068 {
-        col = blend(col, (1.0, 0.992, 0.973, 1.0)); // #FFFDF8
+    // Bright cyan handle dot on the ajar door leaf (#5CC8FF).
+    let handle_d = ((x - 0.03).powi(2) + y.powi(2)).sqrt();
+    if handle_d < 0.056 {
+        col = blend(col, (0.361, 0.784, 1.0, 1.0));
     }
 
     col
