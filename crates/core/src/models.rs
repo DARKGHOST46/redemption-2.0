@@ -43,6 +43,8 @@ pub enum BarIslandKind {
     Pill,
     Weather,
     SystemStats,
+    HiddenTray,
+    Sound,
     QuickSettings,
     Lang,
     Clock,

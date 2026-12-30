@@ -58,15 +58,17 @@ impl BarLayoutEngine {
         };
 
         let pill_w = if pill.expanded { 244.0 } else { 176.0 };
-        let entries: [(BarIslandKind, f32); 10] = [
+        let entries: [(BarIslandKind, f32); 12] = [
             (BarIslandKind::Start, 48.0),
             (BarIslandKind::AiChat, 48.0),
             (BarIslandKind::AllApps, 48.0),
             (BarIslandKind::Apps, apps_width.clamp(52.0, 460.0)),
             (BarIslandKind::Pill, pill_w),
-            (BarIslandKind::Weather, 96.0),
-            (BarIslandKind::SystemStats, 158.0),
-            (BarIslandKind::QuickSettings, 108.0),
+            (BarIslandKind::Weather, 94.0),
+            (BarIslandKind::SystemStats, 156.0),
+            (BarIslandKind::HiddenTray, 38.0),
+            (BarIslandKind::Sound, 38.0),
+            (BarIslandKind::QuickSettings, 72.0),
             (BarIslandKind::Lang, 42.0),
             (BarIslandKind::Clock, 114.0),
         ];
@@ -214,7 +216,7 @@ mod tests {
             let mut cfg = Config::default();
             cfg.bar.layout = layout;
             let islands = BarLayoutEngine::compute_islands(&cfg, &m, &PillState::default());
-            assert_eq!(islands.len(), 10);
+            assert_eq!(islands.len(), 12);
             for (_, spec) in &islands {
                 assert!(
                     m.work_area.contains_rect(&spec.rect),

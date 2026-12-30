@@ -16,6 +16,8 @@ pub enum GlassGlyph {
     MoStateMusic,
     MoStateActivity,
     Weather,
+    TrayChevron,
+    Sound,
     Sliders,
     Pulse,
     Clock,

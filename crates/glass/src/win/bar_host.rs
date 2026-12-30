@@ -6,7 +6,7 @@
 
 use crate::GlassError;
 use crate::scene::{GlassCardView, GlassPanelView, GlassScene, OverlayCommand, OverlayEvent};
-use crate::win::d2d_path::{build_squircle_geometry, create_composition_squircle_clip};
+use crate::win::d2d_path::build_squircle_geometry;
 use crate::win::device::GlassDevice;
 use crate::win::effect::BackdropEffect;
 use crate::win::text::{TextEngine, paint_card_content, paint_panel_content};
@@ -29,9 +29,7 @@ use windows::UI::Composition::{
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
-use windows::Win32::Graphics::Dwm::{
-    DWMWA_EXCLUDED_FROM_PEEK, DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute,
-};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXCLUDED_FROM_PEEK, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, RGN_OR, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::{
@@ -292,7 +290,6 @@ fn repaint_surface_in_place(
 struct InteractiveVisual {
     id: u32,
     container: ContainerVisual,
-    backdrop: Option<SpriteVisual>,
     chrome: SpriteVisual,
     surface: CompositionDrawingSurface,
     surf_px: (i32, i32),
@@ -305,7 +302,6 @@ struct InteractiveVisual {
 struct InteractivePanelVisual {
     id: u32,
     container: ContainerVisual,
-    backdrop: SpriteVisual,
     chrome: SpriteVisual,
     surface: CompositionDrawingSurface,
     surf_px: (i32, i32),
@@ -322,7 +318,6 @@ struct HostState {
     monitor: MonitorInfo,
     palette: GlassPalette,
     motion: MotionProfile,
-    backdrop_brush: Option<CompositionBrush>,
     cards: Vec<InteractiveVisual>,
     panel: Option<InteractivePanelVisual>,
     ping_visual: Option<SpriteVisual>,
@@ -396,10 +391,6 @@ pub fn probe_backdrop_mode(palette: &GlassPalette) -> Result<&'static str, Glass
 }
 
 impl HostState {
-    fn build_backdrop_brush(compositor: &Compositor, palette: &GlassPalette) -> Option<CompositionBrush> {
-        build_backdrop_brush_with_mode(compositor, palette).0
-    }
-
     fn raise_topmost_pair(&self) {
         unsafe {
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
@@ -501,9 +492,6 @@ impl HostState {
         let palette_changed = palette != self.palette;
         self.palette = palette;
         self.motion = motion;
-        if palette_changed {
-            self.backdrop_brush = Self::build_backdrop_brush(&self.compositor, &self.palette);
-        }
 
         if !scene.visible {
             HOVERING_INTERACTIVE.with(|h| h.set(false));
@@ -609,13 +597,6 @@ impl HostState {
                 let hover_changed = self.cards[idx].hovered != card.hovered;
                 let press_changed = self.cards[idx].pressed != card.pressed;
 
-                if palette_changed
-                    && let Some(brush) = &self.backdrop_brush
-                    && let Some(bd) = &self.cards[idx].backdrop
-                {
-                    let _ = bd.SetBrush(brush);
-                }
-
                 if geometry_changed {
                     let local = self.local_rect(card.spec.rect);
                     let prev_local = self.local_rect(self.cards[idx].last_spec.rect);
@@ -652,24 +633,6 @@ impl HostState {
                         Y: local.h * 0.5,
                         Z: 0.0,
                     });
-                    if let Some(bd) = &self.cards[idx].backdrop {
-                        let _ = bd.SetSize(Vector2 {
-                            X: local.w,
-                            Y: local.h,
-                        });
-                        let clip_spec = SquircleSpec::new(
-                            Rect::new(0.0, 0.0, local.w, local.h),
-                            card.spec.clamped_radius(),
-                            card.spec.clamped_smoothing(),
-                        );
-                        if let Ok(clip) = create_composition_squircle_clip(
-                            &self.compositor,
-                            self.device.factory(),
-                            clip_spec,
-                        ) {
-                            let _ = bd.SetClip(&clip);
-                        }
-                    }
                     let _ = self.cards[idx].chrome.SetSize(Vector2 {
                         X: local.w + SHADOW_PAD * 2.0,
                         Y: local.h + SHADOW_PAD * 2.0,
@@ -728,9 +691,6 @@ impl HostState {
                     let view_switched = p.last_panel.title != panel.title;
                     let content_changed = p.last_panel != *panel || palette_changed;
 
-                    if palette_changed && let Some(brush) = &self.backdrop_brush {
-                        let _ = p.backdrop.SetBrush(brush);
-                    }
                     if geometry_changed {
                         let _ = p.container.SetSize(Vector2 {
                             X: local.w,
@@ -770,22 +730,6 @@ impl HostState {
                             Y: if is_top_panel { 0.0 } else { local.h },
                             Z: 0.0,
                         });
-                        let _ = p.backdrop.SetSize(Vector2 {
-                            X: local.w,
-                            Y: local.h,
-                        });
-                        let clip_spec = SquircleSpec::new(
-                            Rect::new(0.0, 0.0, local.w, local.h),
-                            panel.spec.clamped_radius(),
-                            panel.spec.clamped_smoothing(),
-                        );
-                        if let Ok(clip) = create_composition_squircle_clip(
-                            &self.compositor,
-                            self.device.factory(),
-                            clip_spec,
-                        ) {
-                            let _ = p.backdrop.SetClip(&clip);
-                        }
                         let _ = p.chrome.SetSize(Vector2 {
                             X: local.w + SHADOW_PAD * 2.0,
                             Y: local.h + SHADOW_PAD * 2.0,
@@ -867,17 +811,6 @@ impl HostState {
             Z: 0.0,
         });
 
-        let clip_spec = SquircleSpec::new(
-            Rect::new(0.0, 0.0, local.w, local.h),
-            card.spec.clamped_radius(),
-            card.spec.clamped_smoothing(),
-        );
-        let backdrop = if card.docked || matches!(card.id, 96 | 98 | 99) {
-            None
-        } else {
-            Some(self.attach_backdrop(&container, local, clip_spec)?)
-        };
-
         let target_px = surface_px(local, scale);
         let local_card = self.local_card_copy(card);
         let (chrome, surface) = self.create_chrome_surface(target_px, scale, |dc| {
@@ -928,7 +861,6 @@ impl HostState {
         Ok(InteractiveVisual {
             id: card.id,
             container,
-            backdrop,
             chrome,
             surface,
             surf_px: target_px,
@@ -970,13 +902,6 @@ impl HostState {
             Z: 0.0,
         });
 
-        let clip_spec = SquircleSpec::new(
-            Rect::new(0.0, 0.0, local.w, local.h),
-            panel.spec.clamped_radius(),
-            panel.spec.clamped_smoothing(),
-        );
-        let backdrop = self.attach_backdrop(&container, local, clip_spec)?;
-
         let target_px = surface_px(local, scale);
         let local_panel = self.local_panel_copy(panel);
         let (chrome, surface) = self.create_chrome_surface(target_px, scale, |dc| {
@@ -1008,43 +933,12 @@ impl HostState {
         Ok(InteractivePanelVisual {
             id: panel.id,
             container,
-            backdrop,
             chrome,
             surface,
             surf_px: target_px,
             last_spec: panel.spec,
             last_panel: panel.clone(),
         })
-    }
-
-    fn attach_backdrop(
-        &self,
-        container: &ContainerVisual,
-        local: Rect,
-        clip_spec: SquircleSpec,
-    ) -> Result<SpriteVisual, GlassError> {
-        let backdrop = self
-            .compositor
-            .CreateSpriteVisual()
-            .map_err(|e| GlassError::BackendUnavailable(format!("CreateSpriteVisual(backdrop): {e}")))?;
-        backdrop
-            .SetSize(Vector2 {
-                X: local.w,
-                Y: local.h,
-            })
-            .map_err(|e| GlassError::BackendUnavailable(format!("SetSize: {e}")))?;
-        if let Ok(clip) = create_composition_squircle_clip(&self.compositor, self.device.factory(), clip_spec)
-        {
-            let _ = backdrop.SetClip(&clip);
-        }
-        if let Some(brush) = &self.backdrop_brush {
-            let _ = backdrop.SetBrush(brush);
-        }
-        container
-            .Children()
-            .and_then(|c| c.InsertAtTop(&backdrop))
-            .map_err(|e| GlassError::BackendUnavailable(format!("InsertAtTop(backdrop): {e}")))?;
-        Ok(backdrop)
     }
 
     fn create_chrome_surface(
@@ -1372,7 +1266,7 @@ pub fn run_interactive_overlay(
                 | WS_EX_LAYERED
                 | WS_EX_NOACTIVATE,
             display_class,
-            w!("Redemption 2.0 Bar Display"),
+            w!("Redemption 3.0 Bar Display"),
             WS_POPUP,
             b.x as i32,
             b.y as i32,
@@ -1390,7 +1284,7 @@ pub fn run_interactive_overlay(
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             input_class,
-            w!("Redemption 2.0 Bar Input"),
+            w!("Redemption 3.0 Bar Input"),
             WS_POPUP,
             b.x as i32,
             b.y as i32,
@@ -1415,12 +1309,6 @@ pub fn run_interactive_overlay(
         let _ = SetLayeredWindowAttributes(display_hwnd, COLORREF(0), 255, LWA_ALPHA);
         let _ = SetLayeredWindowAttributes(input_hwnd, COLORREF(0), 1, LWA_ALPHA);
         let on = BOOL(1);
-        let _ = DwmSetWindowAttribute(
-            display_hwnd,
-            DWMWA_USE_HOSTBACKDROPBRUSH,
-            (&on as *const BOOL).cast(),
-            size_of::<BOOL>() as u32,
-        );
         let _ = DwmSetWindowAttribute(
             display_hwnd,
             DWMWA_EXCLUDED_FROM_PEEK,
@@ -1455,7 +1343,6 @@ pub fn run_interactive_overlay(
         .SetRoot(&root)
         .map_err(|e| GlassError::BackendUnavailable(format!("SetRoot: {e}")))?;
 
-    let backdrop_brush = HostState::build_backdrop_brush(&compositor, &initial_palette);
     let mut host = HostState {
         compositor,
         comp_gfx,
@@ -1465,7 +1352,6 @@ pub fn run_interactive_overlay(
         monitor: monitor.clone(),
         palette: initial_palette,
         motion: initial_motion,
-        backdrop_brush,
         cards: Vec::new(),
         panel: None,
         ping_visual: None,

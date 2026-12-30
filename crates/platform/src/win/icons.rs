@@ -160,7 +160,7 @@ pub fn pick_image_file() -> Option<PathBuf> {
         pszSpec: w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.ico"),
     }];
     unsafe {
-        let _ = dialog.SetTitle(w!("Choose Profile Picture — Redemption 2.0"));
+        let _ = dialog.SetTitle(w!("Choose Profile Picture — Redemption 3.0"));
         let _ = dialog.SetFileTypes(&filter);
         dialog.Show(None).ok()?;
         let item = dialog.GetResult().ok()?;

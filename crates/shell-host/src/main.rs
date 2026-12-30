@@ -47,7 +47,7 @@ use velvet_weather::{
 
 const HELP: &str = "\
 Redemption [option] [arg]
-  (no args) / --replace    Replace Windows taskbar with Redemption 2.0 squircle bar (auto-restores on exit/panic)
+  (no args) / --replace    Replace Windows taskbar with Redemption 3.0 squircle bar (auto-restores on exit/panic)
   --try [--duration secs]  Safe side-by-side mode beside Windows taskbar
   --search                 Launch with Search & Start panel open
   --apps                   Launch with All Apps (A-Z) drawer open
@@ -80,7 +80,7 @@ fn main() {
                 let mut platform = MockPlatform::single_1080p();
                 let _ = platform.restore_native_shell();
             }
-            println!("Redemption 2.0: Windows taskbar restore requested.");
+            println!("Redemption 3.0: Windows taskbar restore requested.");
         }
         "--self-check" => {
             if let Err(err) = self_check() {
@@ -195,6 +195,8 @@ fn glyph_for_island(kind: BarIslandKind) -> GlassGlyph {
         BarIslandKind::Pill => GlassGlyph::Pulse,
         BarIslandKind::Weather => GlassGlyph::Weather,
         BarIslandKind::SystemStats => GlassGlyph::None,
+        BarIslandKind::HiddenTray => GlassGlyph::TrayChevron,
+        BarIslandKind::Sound => GlassGlyph::Sound,
         BarIslandKind::QuickSettings => GlassGlyph::Sliders,
         BarIslandKind::Lang => GlassGlyph::None,
         BarIslandKind::Clock => GlassGlyph::Clock,
@@ -412,8 +414,8 @@ fn self_check() -> Result<(), String> {
     let monitor = monitors.first().ok_or("no monitor returned by platform")?;
 
     let islands = BarLayoutEngine::compute_islands(&cfg, monitor, &PillState::default());
-    if islands.len() != 10 {
-        return Err(format!("expected 10 bar islands, got {}", islands.len()));
+    if islands.len() != 12 {
+        return Err(format!("expected 12 bar islands, got {}", islands.len()));
     }
 
     let pill_spec = islands[4].1;
@@ -605,7 +607,7 @@ fn preview_glass(seconds: u64) -> Result<(), String> {
         .ok_or("no active display found")?;
     let islands = BarLayoutEngine::compute_islands(&cfg, monitor, &PillState::default());
     println!(
-        "Redemption 2.0: showing DirectComposition squircle preview on {} for {seconds}s (press Esc or click to close)...",
+        "Redemption 3.0: showing DirectComposition squircle preview on {} for {seconds}s (press Esc or click to close)...",
         monitor.id
     );
     run_glass_preview(&cfg, monitor, &islands, seconds * 1000).map_err(|e| e.to_string())
@@ -1811,16 +1813,7 @@ fn run_shell_mode(
                                         let _ = tx.send(found);
                                     });
                             }
-                            TraySubview::HiddenIcons => {
-                                rt.last_hidden_tray_apps = velvet_platform::list_hidden_tray_apps()
-                                    .into_iter()
-                                    .map(|a| (a.name, a.exe_key, a.target, a.detail, a.icon))
-                                    .collect();
-                            }
-                            TraySubview::Overview
-                            | TraySubview::Sound
-                            | TraySubview::Power
-                            | TraySubview::Profile => {}
+                            TraySubview::Overview | TraySubview::Power | TraySubview::Profile => {}
                         }
                         changed = controller.apply_local_action(&mut cfg, &BarAction::OpenTraySubview(view));
                         snapshot = rt.snapshot(&controller, &cfg, &monitor.id, false, false);
@@ -2039,6 +2032,12 @@ fn run_shell_mode(
                         changed = true;
                     }
                     other => {
+                        if matches!(other, BarAction::TogglePanel(OpenPanel::HiddenTray)) {
+                            rt.last_hidden_tray_apps = velvet_platform::list_hidden_tray_apps()
+                                .into_iter()
+                                .map(|a| (a.name, a.exe_key, a.target, a.detail, a.icon))
+                                .collect();
+                        }
                         let prev_panel = controller.active_panel;
                         let prev_sound = cfg.mostate.sound;
                         changed = controller.apply_local_action(&mut cfg, &other);
@@ -2407,7 +2406,7 @@ fn export_previews(out_dir: &std::path::Path, w: u32, h: u32) -> Result<(), Stri
             WindowSummary {
                 id: 2,
                 pid: 4120,
-                title: "Code — Redemption 2.0".to_string(),
+                title: "Code — Redemption 3.0".to_string(),
                 app_id: "code".to_string(),
                 monitor_id: "PREVIEW".to_string(),
                 minimized: false,
@@ -2617,6 +2616,50 @@ fn export_previews(out_dir: &std::path::Path, w: u32, h: u32) -> Result<(), Stri
         has_open_app: true,
         clock_time: "00:02".to_string(),
         clock_date: "Mon, Dec 28".to_string(),
+        hidden_tray_apps: vec![
+            (
+                "Windows Security".to_string(),
+                "defender".to_string(),
+                "windowsdefender:".to_string(),
+                "Protected".to_string(),
+                None,
+            ),
+            (
+                "Steam".to_string(),
+                "steam".to_string(),
+                "steam://open/main".to_string(),
+                "Gaming".to_string(),
+                None,
+            ),
+            (
+                "Epic Games".to_string(),
+                "epic".to_string(),
+                "com.epicgames.launcher://".to_string(),
+                "Launcher".to_string(),
+                None,
+            ),
+            (
+                "Discord".to_string(),
+                "discord".to_string(),
+                "discord://".to_string(),
+                "Voice & chat".to_string(),
+                None,
+            ),
+            (
+                "Spotify".to_string(),
+                "spotify".to_string(),
+                "spotify:".to_string(),
+                "Music".to_string(),
+                None,
+            ),
+            (
+                "OneDrive".to_string(),
+                "onedrive".to_string(),
+                "odopen://".to_string(),
+                "Synced".to_string(),
+                None,
+            ),
+        ],
         ..BarSnapshot::default()
     };
 
@@ -2745,8 +2788,18 @@ fn export_previews(out_dir: &std::path::Path, w: u32, h: u32) -> Result<(), Stri
     ctrl11.active_panel = Some(OpenPanel::QuickSettings);
     render_one("preview-ar.bgra", &ctrl11, &ar_cfg, &base_snap)?;
 
+    let mut ctrl12 = BarController::new();
+    ctrl12.active_window_id = Some(1);
+    ctrl12.active_panel = Some(OpenPanel::HiddenTray);
+    render_one("preview-hidden-tray.bgra", &ctrl12, &cfg, &base_snap)?;
+
+    let mut ctrl13 = BarController::new();
+    ctrl13.active_window_id = Some(1);
+    ctrl13.active_panel = Some(OpenPanel::SoundPanel);
+    render_one("preview-sound.bgra", &ctrl13, &cfg, &base_snap)?;
+
     println!(
-        "Exported 11 real Direct2D previews ({w}x{h} BGRA) to {}",
+        "Exported 13 real Direct2D previews ({w}x{h} BGRA) to {}",
         out_dir.display()
     );
     Ok(())

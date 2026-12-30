@@ -1,10 +1,8 @@
 //! DirectWrite typography, crisp Direct2D vector glyphs, and card/panel content painting.
 
+use crate::GlassError;
 use crate::scene::{GlassButtonIcon, GlassCardView, GlassGlyph, GlassPanelView, GlassTileKind};
-use crate::win::d2d_path::{
-    build_squircle_geometry, paint_solid_azure_bar, paint_squircle_layer, vec2, vertical_gradient_brush,
-};
-use crate::{GlassBoxLayer, GlassError};
+use crate::win::d2d_path::{build_squircle_geometry, paint_solid_azure_bar, vec2, vertical_gradient_brush};
 use velvet_core::color::{GlassPalette, Rgba, ThemeMode};
 use velvet_core::squircle::Rect;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -1614,6 +1612,62 @@ fn draw_visi_companion(dc: &ID2D1DeviceContext, factory: &ID2D1Factory1, rect: R
     }
 }
 
+fn surface_resting(palette: &GlassPalette) -> Rgba {
+    match palette.mode {
+        ThemeMode::Dark => Rgba::new(0.086, 0.106, 0.149, 1.0), // #161B26
+        ThemeMode::Light => Rgba::new(0.906, 0.925, 0.953, 1.0), // #E7ECF3
+        ThemeMode::HighContrast => Rgba::new(0.0, 0.0, 0.0, 1.0),
+    }
+}
+
+fn surface_hover(palette: &GlassPalette) -> Rgba {
+    match palette.mode {
+        ThemeMode::Dark => Rgba::new(0.118, 0.149, 0.212, 1.0), // #1E2636
+        ThemeMode::Light => Rgba::new(0.863, 0.894, 0.941, 1.0), // #DCE4F0
+        ThemeMode::HighContrast => Rgba::new(0.10, 0.10, 0.10, 1.0),
+    }
+}
+
+fn surface_active(palette: &GlassPalette) -> Rgba {
+    match palette.mode {
+        ThemeMode::Dark => Rgba::new(0.051, 0.145, 0.259, 1.0), // #0D2542
+        ThemeMode::Light => Rgba::new(0.831, 0.910, 0.980, 1.0), // #D4E8FA
+        ThemeMode::HighContrast => Rgba::new(0.0, 0.0, 0.0, 1.0),
+    }
+}
+
+fn surface_pressed(palette: &GlassPalette) -> Rgba {
+    match palette.mode {
+        ThemeMode::Dark => Rgba::new(0.067, 0.196, 0.353, 1.0), // #11325A
+        ThemeMode::Light => Rgba::new(0.761, 0.867, 0.969, 1.0), // #C2DDF7
+        ThemeMode::HighContrast => Rgba::new(0.18, 0.18, 0.0, 1.0),
+    }
+}
+
+fn surface_border(palette: &GlassPalette) -> Rgba {
+    match palette.mode {
+        ThemeMode::Dark => Rgba::new(0.149, 0.188, 0.267, 1.0), // #263044
+        ThemeMode::Light => Rgba::new(0.796, 0.835, 0.882, 1.0), // #CBD5E1
+        ThemeMode::HighContrast => palette.fg_primary,
+    }
+}
+
+fn surface_active_border(palette: &GlassPalette) -> Rgba {
+    match palette.mode {
+        ThemeMode::Dark => Rgba::new(0.220, 0.741, 0.973, 0.92), // #38BDF8
+        ThemeMode::Light => Rgba::new(0.0, 0.471, 0.831, 0.95),  // #0078D4
+        ThemeMode::HighContrast => palette.accent,
+    }
+}
+
+fn surface_hover_border(palette: &GlassPalette) -> Rgba {
+    match palette.mode {
+        ThemeMode::Dark => Rgba::new(0.220, 0.741, 0.973, 0.55), // #38BDF8 @ 55%
+        ThemeMode::Light => Rgba::new(0.0, 0.471, 0.831, 0.65),
+        ThemeMode::HighContrast => palette.accent,
+    }
+}
+
 /// Renders minimal geometric icons using Direct2D vector primitives (no external font glyphs).
 pub fn draw_glyph(
     dc: &ID2D1DeviceContext,
@@ -1647,31 +1701,41 @@ pub fn draw_glyph(
             let cloud = Rect::new(cx - 7.5, cy - 1.0, 14.0, 7.5);
             fill_solid_rect(dc, cloud, 3.7, palette.fg_primary.with_alpha(0.92));
         }
-        GlassGlyph::Sliders => {
-            if rect.w >= 56.0 {
-                // Miniature system tray cluster: ^ (running apps overflow), Wi-Fi, Bluetooth.
-                let chevron_x = rect.x + 22.0;
-                if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
-                    && let Ok(sink) = unsafe { geo.Open() }
+        GlassGlyph::TrayChevron => {
+            if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
+                && let Ok(sink) = unsafe { geo.Open() }
+            {
+                unsafe {
+                    sink.BeginFigure(vec2(cx - 4.5, cy + 2.2), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddLine(vec2(cx, cy - 2.6));
+                    sink.AddLine(vec2(cx + 4.5, cy + 2.2));
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                if unsafe { sink.Close() }.is_ok()
+                    && let Ok(br) = unsafe {
+                        dc.CreateSolidColorBrush(&d2d_color(palette.fg_primary.with_alpha(0.90)), None)
+                    }
                 {
                     unsafe {
-                        sink.BeginFigure(vec2(chevron_x - 4.0, cy + 2.0), D2D1_FIGURE_BEGIN_HOLLOW);
-                        sink.AddLine(vec2(chevron_x, cy - 2.5));
-                        sink.AddLine(vec2(chevron_x + 4.0, cy + 2.0));
-                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                    }
-                    if unsafe { sink.Close() }.is_ok()
-                        && let Ok(br) =
-                            unsafe { dc.CreateSolidColorBrush(&d2d_color(palette.fg_secondary), None) }
-                    {
-                        unsafe {
-                            dc.DrawGeometry(&geo, &br, 1.7, None);
-                        }
+                        dc.DrawGeometry(&geo, &br, 1.8, None);
                     }
                 }
-
-                // Miniature Wi-Fi fan icon.
-                let wx = rect.center().x;
+            }
+        }
+        GlassGlyph::Sound => {
+            draw_button_icon(
+                dc,
+                factory,
+                GlassButtonIcon::SoundOn,
+                Rect::new(cx - 10.0, cy - 10.0, 20.0, 20.0),
+                palette.fg_primary,
+                palette.accent,
+            );
+        }
+        GlassGlyph::Sliders => {
+            if rect.w >= 56.0 {
+                // Balanced miniature Wi-Fi + Bluetooth pair (HiddenTray ^ and Sound now have dedicated bar buttons).
+                let wx = rect.x + rect.w * 0.34;
                 let wy = cy + 4.5;
                 fill_solid_rect(
                     dc,
@@ -1712,7 +1776,7 @@ pub fn draw_glyph(
                 }
 
                 // Miniature Bluetooth rune icon.
-                let bx = rect.right() - 24.0;
+                let bx = rect.x + rect.w * 0.70;
                 if let Ok(geo) = unsafe { factory.CreatePathGeometry() }
                     && let Ok(sink) = unsafe { geo.Open() }
                 {
@@ -1835,18 +1899,9 @@ pub fn paint_card_content(
             }
         }
     } else {
-        let mut layer = GlassBoxLayer::new(card.spec, card_palette);
-        layer.elevation = if is_mostate {
-            16.0
-        } else if card.hovered || card.active {
-            14.0
-        } else {
-            9.0
-        };
-        if is_mostate {
-            layer.rim_width = 1.15;
-        }
-        paint_squircle_layer(dc, factory, &layer)?;
+        // Option A Matte Obsidian: every island (Floating, Full Width, Left Aligned, Orb) is solid too.
+        let focus = (card.hovered || card.active).then_some(0.5);
+        paint_solid_azure_bar(dc, factory, card.spec, palette, focus)?;
 
         // Subtle interactive highlight or active border tint.
         if card.hovered || card.active || card.pressed {
@@ -1880,24 +1935,28 @@ pub fn paint_card_content(
     if !card.chips.is_empty() {
         for chip in &card.chips {
             let bg = if chip.hovered {
-                palette.fg_primary.with_alpha(0.16)
+                surface_hover(palette)
             } else if chip.active {
-                palette.accent.with_alpha(0.28)
+                surface_active(palette)
             } else {
-                palette.fg_primary.with_alpha(0.07)
+                surface_resting(palette)
             };
             fill_solid_rect(dc, chip.rect, chip.radius, bg);
             if chip.active {
-                stroke_solid_rect(dc, chip.rect, chip.radius, 1.0, palette.accent.with_alpha(0.78));
+                stroke_solid_rect(dc, chip.rect, chip.radius, 1.1, surface_active_border(palette));
                 let dot = Rect::new(chip.rect.center().x - 7.0, chip.rect.bottom() - 3.5, 14.0, 2.2);
-                fill_solid_rect(dc, dot, 1.1, palette.accent);
-            } else if palette.mode != ThemeMode::HighContrast {
+                fill_solid_rect(dc, dot, 1.1, Rgba::new(0.361, 0.784, 1.0, 1.0));
+            } else {
                 stroke_solid_rect(
                     dc,
                     chip.rect.inset(0.5, 0.5),
                     (chip.radius - 0.5).max(0.0),
-                    0.8,
-                    palette.rim_top.with_alpha(0.22),
+                    0.9,
+                    if chip.hovered {
+                        surface_hover_border(palette)
+                    } else {
+                        surface_border(palette)
+                    },
                 );
             }
             if !chip.label.is_empty() {
@@ -2048,19 +2107,8 @@ pub fn paint_panel_content(
     panel: &GlassPanelView,
     palette: &GlassPalette,
 ) -> Result<(), GlassError> {
-    let mut panel_palette = *palette;
-    if panel_palette.mode != ThemeMode::HighContrast {
-        panel_palette.tint_top = panel_palette
-            .tint_top
-            .with_alpha((panel_palette.tint_top.a + 0.16).min(0.68));
-        panel_palette.tint_bottom = panel_palette
-            .tint_bottom
-            .with_alpha((panel_palette.tint_bottom.a + 0.16).min(0.68));
-    }
-    let mut layer = GlassBoxLayer::new(panel.spec, panel_palette);
-    layer.elevation = 22.0;
-    layer.rim_width = 1.15;
-    paint_squircle_layer(dc, factory, &layer)?;
+    // Option A Matte Obsidian: solid opaque flyouts/panels with the azure gradient outline (zero glass).
+    paint_solid_azure_bar(dc, factory, panel.spec, palette, None)?;
 
     let r = panel.spec.rect;
     let pad = 16.0_f32;
@@ -2098,12 +2146,12 @@ pub fn paint_panel_content(
         primary_align,
     );
 
-    // Subtle divider under header.
+    // Subtle solid divider under header.
     fill_solid_rect(
         dc,
         Rect::new(r.x + pad, r.y + 56.0, header_w, 1.0),
         0.5,
-        palette.fg_primary.with_alpha(0.10),
+        surface_border(palette),
     );
 
     let mut sy = r.y + 64.0;
@@ -2111,8 +2159,8 @@ pub fn paint_panel_content(
     // Optional live search box for Start & Search launcher.
     if let Some(query) = &panel.search_query {
         let box_rect = Rect::new(r.x + pad, sy, header_w, 34.0);
-        fill_solid_rect(dc, box_rect, 11.0, palette.fg_primary.with_alpha(0.08));
-        stroke_solid_rect(dc, box_rect, 11.0, 1.1, palette.accent.with_alpha(0.75));
+        fill_solid_rect(dc, box_rect, 11.0, surface_resting(palette));
+        stroke_solid_rect(dc, box_rect, 11.0, 1.2, surface_active_border(palette));
         let display = if query.is_empty() {
             if panel.title.contains("Qwen") {
                 "Ask Qwen3 anything (Enter to send)…"
@@ -2151,8 +2199,8 @@ pub fn paint_panel_content(
         for (idx, sp) in panel.sparklines.iter().take(2).enumerate() {
             let cx = r.x + pad + idx as f32 * (card_w + gap);
             let card_rect = Rect::new(cx, sy, card_w, card_h);
-            fill_solid_rect(dc, card_rect, 12.0, palette.fg_primary.with_alpha(0.06));
-            stroke_solid_rect(dc, card_rect, 12.0, 1.0, palette.fg_primary.with_alpha(0.10));
+            fill_solid_rect(dc, card_rect, 12.0, surface_resting(palette));
+            stroke_solid_rect(dc, card_rect, 12.0, 1.0, surface_border(palette));
             text.draw_text(
                 dc,
                 &text.caption,
@@ -2291,18 +2339,18 @@ pub fn paint_panel_content(
             ),
             _ => {
                 let bg = if row.selected {
-                    palette.accent.with_alpha(0.26)
+                    surface_active(palette)
                 } else if row.hovered {
-                    palette.fg_primary.with_alpha(0.13)
+                    surface_hover(palette)
                 } else {
-                    palette.fg_primary.with_alpha(0.05)
+                    surface_resting(palette)
                 };
                 let border = if row.selected {
-                    Some((palette.accent.with_alpha(0.75), 1.0))
-                } else if palette.mode != ThemeMode::HighContrast {
-                    Some((palette.rim_top.with_alpha(0.14), 0.75))
+                    Some((surface_active_border(palette), 1.1))
+                } else if row.hovered {
+                    Some((surface_hover_border(palette), 1.0))
                 } else {
-                    None
+                    Some((surface_border(palette), 0.9))
                 };
                 let tc = if row.danger {
                     palette.fg_secondary
@@ -2353,11 +2401,11 @@ pub fn paint_panel_content(
     for tile in &panel.tiles {
         let tr = tile.spec.rect;
         let bg = if tile.pressed {
-            palette.accent.with_alpha(0.32)
+            surface_pressed(palette)
         } else if tile.hovered {
-            palette.fg_primary.with_alpha(0.15)
+            surface_hover(palette)
         } else {
-            palette.fg_primary.with_alpha(0.06)
+            surface_resting(palette)
         };
         if let Ok(geo) = build_squircle_geometry(factory, tile.spec)
             && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(bg), None) }
@@ -2366,16 +2414,18 @@ pub fn paint_panel_content(
                 dc.FillGeometry(&geo, &brush, None);
             }
         }
-        let border = if tile.hovered {
-            palette.rim_top.with_alpha(0.50)
+        let border = if tile.pressed {
+            surface_active_border(palette)
+        } else if tile.hovered {
+            surface_hover_border(palette)
         } else {
-            palette.rim_top.with_alpha(0.24)
+            surface_border(palette)
         };
         if let Ok(geo) = build_squircle_geometry(factory, tile.spec)
             && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(border), None) }
         {
             unsafe {
-                dc.DrawGeometry(&geo, &brush, if tile.hovered { 1.1 } else { 0.85 }, None);
+                dc.DrawGeometry(&geo, &brush, if tile.hovered { 1.15 } else { 0.95 }, None);
             }
         }
 
@@ -2421,30 +2471,20 @@ pub fn paint_panel_content(
             // Vertical visual icon tile (Folder / Image / Video / Audio / Archive / App / Document).
             if let Some(bmp) = tile.icon.as_deref() {
                 let chip_rect = Rect::new(tr.center().x - 19.0, tr.y + 11.0, 38.0, 38.0);
-                fill_solid_rect(dc, chip_rect, 11.0, palette.fg_primary.with_alpha(0.08));
-                stroke_solid_rect(
-                    dc,
-                    chip_rect.inset(0.5, 0.5),
-                    10.5,
-                    0.8,
-                    palette.rim_top.with_alpha(0.24),
-                );
+                fill_solid_rect(dc, chip_rect, 11.0, surface_hover(palette));
+                stroke_solid_rect(dc, chip_rect.inset(0.5, 0.5), 10.5, 0.9, surface_border(palette));
                 let dst = Rect::new(tr.center().x - 15.0, tr.y + 15.0, 30.0, 30.0);
                 if !draw_icon_bitmap(dc, bmp, dst) {
-                    draw_fallback_app_icon(dc, factory, &tile.title, dst, palette);
+                    let key = format!("{} {}", tile.title, tile.ext_badge);
+                    draw_fallback_app_icon(dc, factory, &key, dst, palette);
                 }
             } else if tile.kind == GlassTileKind::App && !tile.ext_badge.is_empty() {
                 let chip_rect = Rect::new(tr.center().x - 19.0, tr.y + 11.0, 38.0, 38.0);
-                fill_solid_rect(dc, chip_rect, 11.0, palette.fg_primary.with_alpha(0.08));
-                stroke_solid_rect(
-                    dc,
-                    chip_rect.inset(0.5, 0.5),
-                    10.5,
-                    0.8,
-                    palette.rim_top.with_alpha(0.24),
-                );
+                fill_solid_rect(dc, chip_rect, 11.0, surface_hover(palette));
+                stroke_solid_rect(dc, chip_rect.inset(0.5, 0.5), 10.5, 0.9, surface_border(palette));
                 let dst = Rect::new(tr.center().x - 14.0, tr.y + 16.0, 28.0, 28.0);
-                draw_fallback_app_icon(dc, factory, &tile.title, dst, palette);
+                let key = format!("{} {}", tile.title, tile.ext_badge);
+                draw_fallback_app_icon(dc, factory, &key, dst, palette);
             } else {
                 let icon_rect = Rect::new(tr.center().x - 24.0, tr.y + 10.0, 48.0, 42.0);
                 draw_tile_icon(dc, factory, text, tile.kind, icon_rect, &tile.ext_badge, palette);
@@ -2473,13 +2513,17 @@ pub fn paint_panel_content(
     for btn in &panel.buttons {
         let br = btn.spec.rect;
         let bg = if btn.pressed {
-            palette.accent.with_alpha(0.42)
+            surface_pressed(palette)
         } else if btn.active {
-            palette.accent.with_alpha(if btn.hovered { 0.34 } else { 0.24 })
+            if btn.hovered {
+                surface_pressed(palette)
+            } else {
+                surface_active(palette)
+            }
         } else if btn.hovered {
-            palette.fg_primary.with_alpha(0.14)
+            surface_hover(palette)
         } else {
-            palette.fg_primary.with_alpha(0.07)
+            surface_resting(palette)
         };
         if let Ok(geo) = build_squircle_geometry(factory, btn.spec)
             && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(bg), None) }
@@ -2489,9 +2533,11 @@ pub fn paint_panel_content(
             }
         }
         let border = if btn.active {
-            palette.accent.with_alpha(0.75)
+            surface_active_border(palette)
+        } else if btn.hovered {
+            surface_hover_border(palette)
         } else {
-            palette.rim_top.with_alpha(if btn.hovered { 0.42 } else { 0.22 })
+            surface_border(palette)
         };
         if let Ok(geo) = build_squircle_geometry(factory, btn.spec)
             && let Ok(brush) = unsafe { dc.CreateSolidColorBrush(&d2d_color(border), None) }
@@ -2541,25 +2587,16 @@ pub fn paint_panel_content(
         }
     }
 
-    // Slim liquid-glass vertical scrollbar indicator when panel content exceeds visible viewport.
+    // Slim solid scrollbar indicator when panel content exceeds visible viewport.
     if let Some(sb) = &panel.scrollbar {
         let tr = sb.track;
         let radius = (tr.w * 0.5).max(1.5);
-        fill_solid_rect(dc, tr, radius, palette.fg_primary.with_alpha(0.11));
-        stroke_solid_rect(dc, tr, radius, 0.6, palette.rim_top.with_alpha(0.18));
+        fill_solid_rect(dc, tr, radius, surface_resting(palette));
+        stroke_solid_rect(dc, tr, radius, 0.8, surface_border(palette));
         let thumb_h = (tr.h * sb.thumb_ratio.clamp(0.12, 1.0)).max(20.0).min(tr.h);
         let thumb_y = tr.y + (tr.h - thumb_h).max(0.0) * sb.offset_ratio.clamp(0.0, 1.0);
         let thumb = Rect::new(tr.x, thumb_y, tr.w, thumb_h);
-        fill_solid_rect(dc, thumb, radius, palette.accent.with_alpha(0.84));
-        if thumb.w >= 3.0 && thumb.h >= 10.0 {
-            let hl = Rect::new(
-                thumb.x + 1.0,
-                thumb.y + 2.0,
-                (thumb.w - 2.0).max(1.0),
-                (thumb.h - 4.0).max(2.0),
-            );
-            fill_solid_rect(dc, hl, (radius - 0.8).max(0.8), Rgba::new(1.0, 1.0, 1.0, 0.35));
-        }
+        fill_solid_rect(dc, thumb, radius, surface_active_border(palette));
     }
 
     text.set_rtl(false);

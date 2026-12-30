@@ -212,7 +212,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "velvet-core"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "velvet-explorer"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "thiserror",
  "velvet-core",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "velvet-glass"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "thiserror",
  "velvet-core",
@@ -242,14 +242,14 @@ dependencies = [
 
 [[package]]
 name = "velvet-motion"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "velvet-core",
 ]
 
 [[package]]
 name = "velvet-platform"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "serde_json",
  "thiserror",
@@ -260,14 +260,14 @@ dependencies = [
 
 [[package]]
 name = "velvet-search"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "velvet-core",
 ]
 
 [[package]]
 name = "velvet-shell-host"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "miniz_oxide",
  "serde_json",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "velvet-taskmgr"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -293,14 +293,14 @@ dependencies = [
 
 [[package]]
 name = "velvet-ui-bar"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "velvet-core",
 ]
 
 [[package]]
 name = "velvet-weather"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "serde",
  "serde_json",

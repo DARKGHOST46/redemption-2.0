@@ -83,8 +83,8 @@ impl GlassPalette {
                 rim_top: Rgba::new(1.0, 1.0, 1.0, 0.68),
                 rim_bottom: Rgba::new(0.74, 0.88, 1.0, 0.24),
                 accent,
-                fg_primary: Rgba::new(0.98, 0.99, 1.0, 0.97),
-                fg_secondary: Rgba::new(0.80, 0.84, 0.90, 0.82),
+                fg_primary: Rgba::new(0.961, 0.969, 0.980, 1.0), // #F5F7FA
+                fg_secondary: Rgba::new(0.604, 0.655, 0.741, 1.0), // #9AA7BD (>5.5:1 on #161B26, >7:1 on #0F1117)
                 shadow_strength: 0.44,
                 micro_grain_alpha: 0.018,
                 saturation_boost: 1.85,

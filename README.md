@@ -77,12 +77,22 @@ All previews below are exported directly from Redemption 2.0's real Direct2D/Dir
   </tr>
   <tr>
     <td width="50%" align="center">
+      <img src="docs/assets/preview-hidden-tray.png" alt="Dedicated Hidden Tray Icons flyout" /><br />
+      <sub><strong>Hidden Tray Icons (<code>^</code>)</strong> — dedicated bar chevron opening miniature clickable icons for <strong>Windows Security / Defender</strong>, <strong>Steam</strong>, <strong>Epic Games</strong>, Discord, Spotify, and OneDrive.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/preview-sound.png" alt="Dedicated Sound and Volume flyout" /><br />
+      <sub><strong>Sound &amp; Volume Flyout</strong> — dedicated bar speaker button with <strong>Mute / Unmute</strong>, <strong>−10%</strong>, <strong>+10%</strong>, UI SFX toggle, and Windows Sound Mixer.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
       <img src="docs/assets/preview-tray.png" alt="System Tray and Quick Settings" /><br />
-      <sub><strong>System Tray &amp; Quick Settings</strong> — miniature overflow, Wi-Fi &amp; Bluetooth icons, running apps, <strong>MoState™ Island</strong> &amp; <strong>Whoosh SFX</strong> toggles, Dark/Light &amp; Replace Taskbar.</sub>
+      <sub><strong>System Tray &amp; Quick Settings</strong> — solid Matte Obsidian panel (zero glass), balanced Wi-Fi &amp; Bluetooth bar pair, running apps, <strong>MoState™</strong>, <strong>Power</strong>, and <strong>Replace Taskbar</strong>.</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/preview-wifi.png" alt="Inline Wi-Fi Mini Flyout" /><br />
-      <sub><strong>Inline Wi-Fi &amp; Bluetooth Flyouts</strong> — switch cleanly inline inside the tray with spring animations (falls back transparently to saved profiles if Windows Location is off).</sub>
+      <sub><strong>Inline Wi-Fi &amp; Bluetooth Flyouts</strong> — switch cleanly inline inside the tray (falls back transparently to saved profiles if Windows Location is off).</sub>
     </td>
   </tr>
   <tr>
