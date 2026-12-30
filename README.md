@@ -30,17 +30,6 @@
 
 ---
 
-## Official Trailer (0:28 · 1080p 60fps)
-
-<p align="center">
-  <a href="https://darkghost46.github.io/redemption-2.0/#trailer">
-    <img src="docs/assets/trailer-poster.png" width="94%" alt="Watch the Redemption 2.0 1080p60 trailer" />
-  </a><br />
-  <sub><a href="https://darkghost46.github.io/redemption-2.0/#trailer"><strong>▶ Watch the full 1080p 60fps trailer on the live landing page</strong></a> — real Direct2D UI captures, kinetic typography, and synchronized stereo soundtrack with MoState™ whoosh SFX. Reproducible source in <a href="trailer/"><code>trailer/</code></a> (Remotion 4) and live screen-capture helper in <a href="packaging/record-live-ui.ps1"><code>packaging/record-live-ui.ps1</code></a> (FFmpeg).</sub>
-</p>
-
----
-
 ## Visual UI Gallery
 
 All previews below are exported directly from Redemption 2.0's real Direct2D/DirectWrite GPU renderer (`Redemption.exe --export-previews`).
